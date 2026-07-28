@@ -42,6 +42,53 @@ local LogicActions = {}
 local VisualUpdaters = {}    
 
 -- ============================================================
+-- [ LÓGICA: FPS BOOST (POTATO MODE) ]
+-- ============================================================
+LogicActions.FPSBoost = function()
+    local Lighting = game:GetService("Lighting")
+    local Terrain = Workspace.Terrain
+
+    pcall(function()
+        -- 1. Otimizar Iluminação e Sombras
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 9e9
+        Lighting.ShadowSoftness = 0
+        Lighting.EnvironmentDiffuseScale = 0
+        Lighting.EnvironmentSpecularScale = 0
+        Lighting.Brightness = 1
+        
+        -- Desativar efeitos de pós-processamento na iluminação
+        for _, effect in pairs(Lighting:GetChildren()) do
+            if effect:IsA("PostEffect") or effect:IsA("BlurEffect") or effect:IsA("SunRaysEffect") or effect:IsA("ColorCorrectionEffect") or effect:IsA("BloomEffect") or effect:IsA("DepthOfFieldEffect") then
+                pcall(function() effect.Enabled = false end)
+            end
+        end
+
+        -- 2. Otimizar Água e Terreno
+        Terrain.WaterWaveSize = 0
+        Terrain.WaterWaveSpeed = 0
+        Terrain.WaterReflectance = 0
+        Terrain.WaterTransparency = 0
+        Terrain.Decoration = false
+    end)
+
+    -- 3. Varrer o mapa com pcall para não quebrar outros scripts/ESP
+    for _, obj in pairs(Workspace:GetDescendants()) do
+        pcall(function()
+            if obj:IsA("BasePart") or obj:IsA("MeshPart") then
+                obj.Material = Enum.Material.SmoothPlastic
+                obj.Reflectance = 0
+                obj.CastShadow = false
+            elseif obj:IsA("Decal") or obj:IsA("Texture") then
+                obj.Transparency = 1 
+            elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Sparkles") or obj:IsA("Smoke") then
+                obj.Enabled = false
+            end
+        end)
+    end
+end
+
+-- ============================================================
 -- [ LÓGICA: PROMPTS E AUTO INTERACT ]
 -- ============================================================
 local cachedPrompts = {}
@@ -172,7 +219,7 @@ LogicActions.ESP = function()
 end
 
 -- ============================================================
--- [ LÓGICA: ANTI RAGDOLL EXATAMENTE IGUAL AO ORIGINAL ]
+-- [ LÓGICA: ANTI RAGDOLL ]
 -- ============================================================
 local antiRagdollConnection = nil
 local antiRagdollCache = {}
@@ -393,25 +440,17 @@ end)
 
 -- Funcionalidade Fechar (Limpa Tudo e Destrói)
 closeBtn.Activated:Connect(function()
-    -- 1. Desliga os Toggles
     for key, _ in pairs(State.Toggles) do
         State.Toggles[key] = false
         if LogicActions[key] then LogicActions[key]() end
     end
-    
-    -- 2. Desconecta eventos globais
     for _, conn in ipairs(GlobalConnections) do
         if conn and conn.Connected then conn:Disconnect() end
     end
-    
-    -- 3. Limpa ESP
     clearESPHighlights()
-    
-    -- 4. Destrói Interface
     if screenGui then screenGui:Destroy() end
 end)
 
--- Efeitos visuais dos botões do topo
 local function hoverEffect(btn, hoverColor, defaultColor)
     btn.MouseEnter:Connect(function() TweenService:Create(btn, Anim.Fast, {BackgroundColor3 = hoverColor}):Play() end)
     btn.MouseLeave:Connect(function() TweenService:Create(btn, Anim.Fast, {BackgroundColor3 = defaultColor}):Play() end)
@@ -538,6 +577,42 @@ local function CreateInput(titleText, valueKey)
     end)
 end
 
+local function CreateButton(titleText, callback)
+    local frame = Instance.new("Frame", contentArea)
+    frame.Size = UDim2.new(1, -30, 0, 42)
+    frame.BackgroundColor3 = Theme.Surface
+    frame.BorderSizePixel = 0
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+    local fStroke = Instance.new("UIStroke", frame)
+    fStroke.Color = Theme.Border
+
+    local title = Instance.new("TextLabel", frame)
+    title.Size = UDim2.new(1, 0, 1, 0)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 13
+    title.TextColor3 = Theme.Danger
+    title.Text = titleText
+    title.TextXAlignment = Enum.TextXAlignment.Center
+
+    local overlay = Instance.new("TextButton", frame)
+    overlay.Size = UDim2.new(1, 0, 1, 0)
+    overlay.BackgroundTransparency = 1
+    overlay.Text = ""
+
+    overlay.Activated:Connect(function()
+        local t = TweenService:Create(frame, Anim.Fast, {Size = UDim2.new(1, -34, 0, 38)})
+        t:Play()
+        t.Completed:Wait()
+        TweenService:Create(frame, Anim.Bounce, {Size = UDim2.new(1, -30, 0, 42)}):Play()
+        
+        if callback then callback() end
+    end)
+
+    overlay.MouseEnter:Connect(function() TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.SurfaceHover}):Play() end)
+    overlay.MouseLeave:Connect(function() TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.Surface}):Play() end)
+end
+
 -- ============================================================
 -- [ INICIANDO TUDO E REGISTRANDO EVENTOS RECORRENTES ]
 -- ============================================================
@@ -546,6 +621,8 @@ CreateToggle("Auto Interact", "AutoInteract")
 CreateInput("Prompt Range", "PromptRange")
 CreateToggle("Anti Ragdoll", "AntiRagdoll")
 CreateToggle("ESP Player", "ESP")
+
+CreateButton("Ativar FPS Boost (Potato)", LogicActions.FPSBoost)
 
 table.insert(GlobalConnections, player.CharacterAdded:Connect(function(char)
     task.delay(0.7, function()
