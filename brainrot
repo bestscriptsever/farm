@@ -14,153 +14,318 @@ local GlobalConnections = {}
 -- [ TEMA VISUAL PREMIUM ROXO ]
 -- ============================================================
 local Theme = {
-    Background = Color3.fromRGB(15, 10, 20),
-    Surface = Color3.fromRGB(22, 15, 30),
-    SurfaceHover = Color3.fromRGB(35, 20, 50),
-    Primary = Color3.fromRGB(160, 60, 255),
-    Danger = Color3.fromRGB(255, 60, 100),
-    Text = Color3.fromRGB(245, 245, 250),
-    TextMuted = Color3.fromRGB(160, 150, 180),
-    Border = Color3.fromRGB(50, 30, 80)
+	Background = Color3.fromRGB(15, 10, 20),
+	Surface = Color3.fromRGB(22, 15, 30),
+	SurfaceHover = Color3.fromRGB(35, 20, 50),
+	Primary = Color3.fromRGB(160, 60, 255),
+	Danger = Color3.fromRGB(255, 60, 100),
+	Text = Color3.fromRGB(245, 245, 250),
+	TextMuted = Color3.fromRGB(160, 150, 180),
+	Border = Color3.fromRGB(50, 30, 80)
 }
 
 local Anim = {
-    Fast = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-    Smooth = TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-    Bounce = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	Fast = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	Smooth = TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+	Bounce = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 }
 
 -- ============================================================
 -- [ ESTADOS E GERENCIADORES ]
 -- ============================================================
 local State = {
-    Toggles = { InstaPrompt = false, AutoInteract = false, AntiRagdoll = false, ESP = false },
-    Values = { PromptRange = 20 }
+	Toggles = {
+		InstaPrompt = false,
+		AutoInteract = false,
+		AntiRagdoll = false,
+		ESP = false,
+		AntiLag = false
+	},
+	Values = {
+		PromptRange = 20
+	}
 }
 
-local LogicActions = {}      
-local VisualUpdaters = {}    
+local LogicActions = {}
+local VisualUpdaters = {}
 
 -- ============================================================
--- [ LÓGICA: FPS BOOST (POTATO MODE) ]
+-- [ LÓGICA: ANTI-LAG / MODO MASSINHA (A CADA 2 SEGUNDOS) ]
 -- ============================================================
-LogicActions.FPSBoost = function()
-    local Lighting = game:GetService("Lighting")
-    local Terrain = Workspace.Terrain
+local antiLagConn = nil
+local antiLagLoopRunning = false
+local pendingObjects = {}
+local pendingSet = {}
 
-    pcall(function()
-        -- 1. Otimizar Iluminação e Sombras
-        Lighting.GlobalShadows = false
-        Lighting.FogEnd = 9e9
-        Lighting.ShadowSoftness = 0
-        Lighting.EnvironmentDiffuseScale = 0
-        Lighting.EnvironmentSpecularScale = 0
-        Lighting.Brightness = 1
-        
-        -- Desativar efeitos de pós-processamento na iluminação
-        for _, effect in pairs(Lighting:GetChildren()) do
-            if effect:IsA("PostEffect") or effect:IsA("BlurEffect") or effect:IsA("SunRaysEffect") or effect:IsA("ColorCorrectionEffect") or effect:IsA("BloomEffect") or effect:IsA("DepthOfFieldEffect") then
-                pcall(function() effect.Enabled = false end)
-            end
-        end
+local function simplifyObject(obj)
+	if not obj or not obj.Parent then return end
+	if obj.Name == "_matueESP" then return end
 
-        -- 2. Otimizar Água e Terreno
-        Terrain.WaterWaveSize = 0
-        Terrain.WaterWaveSpeed = 0
-        Terrain.WaterReflectance = 0
-        Terrain.WaterTransparency = 0
-        Terrain.Decoration = false
-    end)
+	pcall(function()
+		if obj:IsA("BasePart") then
+			obj.Material = Enum.Material.SmoothPlastic
+			obj.Reflectance = 0
+			obj.CastShadow = false
+			if obj:IsA("MeshPart") then
+				obj.TextureID = ""
+			end
+		elseif obj:IsA("SpecialMesh") then
+			obj.TextureId = ""
+		elseif obj:IsA("SurfaceAppearance") then
+			obj:Destroy()
+		elseif obj:IsA("Decal") or obj:IsA("Texture") then
+			obj.Transparency = 1
+		elseif obj:IsA("ParticleEmitter")
+			or obj:IsA("Trail")
+			or obj:IsA("Beam")
+			or obj:IsA("Fire")
+			or obj:IsA("Sparkles")
+			or obj:IsA("Smoke") then
+			obj.Enabled = false
+		elseif obj:IsA("Explosion") then
+			obj.Visible = false
+		end
+	end)
+end
 
-    -- 3. Varrer o mapa com pcall para não quebrar outros scripts/ESP
-    for _, obj in pairs(Workspace:GetDescendants()) do
-        pcall(function()
-            if obj:IsA("BasePart") or obj:IsA("MeshPart") then
-                obj.Material = Enum.Material.SmoothPlastic
-                obj.Reflectance = 0
-                obj.CastShadow = false
-            elseif obj:IsA("Decal") or obj:IsA("Texture") then
-                obj.Transparency = 1 
-            elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Sparkles") or obj:IsA("Smoke") then
-                obj.Enabled = false
-            end
-        end)
-    end
+local function cleanCharacter(char)
+	if not char then return end
+
+	for _, item in ipairs(char:GetDescendants()) do
+		if item.Name ~= "_matueESP" then
+			pcall(function()
+				if item:IsA("Accessory")
+					or item:IsA("Hat")
+					or item:IsA("Shirt")
+					or item:IsA("Pants")
+					or item:IsA("ShirtGraphic")
+					or item:IsA("CharacterMesh")
+					or item:IsA("SurfaceAppearance") then
+					item:Destroy()
+				elseif item:IsA("BasePart") then
+					item.Material = Enum.Material.SmoothPlastic
+					item.Reflectance = 0
+					item.CastShadow = false
+					if item:IsA("MeshPart") then
+						item.TextureID = ""
+					end
+				elseif item:IsA("SpecialMesh") then
+					item.TextureId = ""
+				elseif item:IsA("Decal") or item:IsA("Texture") then
+					item.Transparency = 1
+				elseif item:IsA("ParticleEmitter")
+					or item:IsA("Trail")
+					or item:IsA("Beam")
+					or item:IsA("Fire")
+					or item:IsA("Sparkles")
+					or item:IsA("Smoke") then
+					item.Enabled = false
+				end
+			end)
+		end
+	end
+end
+
+local function optimizeLightingAndTerrain()
+	local Lighting = game:GetService("Lighting")
+	local Terrain = Workspace.Terrain
+
+	pcall(function()
+		-- Qualidade gráfica mínima (se suportado pelo cliente)
+		pcall(function()
+			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+		end)
+
+		-- 1. Otimizar Iluminação e Sombras
+		Lighting.GlobalShadows = false
+		Lighting.FogEnd = 9e9
+		Lighting.ShadowSoftness = 0
+		Lighting.EnvironmentDiffuseScale = 0
+		Lighting.EnvironmentSpecularScale = 0
+		Lighting.Brightness = 1
+
+		-- Desativar efeitos de pós-processamento na iluminação
+		for _, effect in ipairs(Lighting:GetChildren()) do
+			if effect:IsA("PostEffect")
+				or effect:IsA("BlurEffect")
+				or effect:IsA("SunRaysEffect")
+				or effect:IsA("ColorCorrectionEffect")
+				or effect:IsA("BloomEffect")
+				or effect:IsA("DepthOfFieldEffect") then
+				pcall(function()
+					effect.Enabled = false
+				end)
+			elseif effect:IsA("Atmosphere") then
+				pcall(function()
+					effect.Density = 0
+				end)
+			end
+		end
+
+		-- 2. Otimizar Água e Terreno
+		Terrain.WaterWaveSize = 0
+		Terrain.WaterWaveSpeed = 0
+		Terrain.WaterReflectance = 0
+		Terrain.WaterTransparency = 0
+		Terrain.Decoration = false
+	end)
+end
+
+LogicActions.AntiLag = function()
+	if State.Toggles.AntiLag then
+		optimizeLightingAndTerrain()
+
+		-- 1. Varrer o mapa em lotes para não congelar a tela ao ativar
+		task.spawn(function()
+			local descendants = Workspace:GetDescendants()
+			for i, obj in ipairs(descendants) do
+				if not State.Toggles.AntiLag then break end
+				simplifyObject(obj)
+				if i % 200 == 0 then
+					task.wait()
+				end
+			end
+		end)
+
+		-- 2. Enfileira novos efeitos/partes sem processar pesado em tempo real
+		if not antiLagConn then
+			antiLagConn = Workspace.DescendantAdded:Connect(function(obj)
+				if not State.Toggles.AntiLag then return end
+				if not pendingSet[obj] then
+					pendingSet[obj] = true
+					table.insert(pendingObjects, obj)
+				end
+			end)
+		end
+
+		-- 3. A cada 2 segundos: limpa roupas/acessórios de todos e processa fila de efeitos
+		if not antiLagLoopRunning then
+			antiLagLoopRunning = true
+			task.spawn(function()
+				while State.Toggles.AntiLag do
+					-- Remove acessórios, roupas e aplica modo massinha em todos os jogadores
+					for _, plr in ipairs(Players:GetPlayers()) do
+						if plr.Character then
+							cleanCharacter(plr.Character)
+						end
+					end
+
+					-- Processa novos efeitos acumulados em lotes leves
+					if #pendingObjects > 0 then
+						local batch = pendingObjects
+						pendingObjects = {}
+						pendingSet = {}
+
+						for i, obj in ipairs(batch) do
+							if not State.Toggles.AntiLag then break end
+							simplifyObject(obj)
+							if i % 150 == 0 then
+								task.wait()
+							end
+						end
+					end
+
+					task.wait(2)
+				end
+				antiLagLoopRunning = false
+			end)
+		end
+	else
+		if antiLagConn then
+			antiLagConn:Disconnect()
+			antiLagConn = nil
+		end
+		pendingObjects = {}
+		pendingSet = {}
+	end
 end
 
 -- ============================================================
 -- [ LÓGICA: PROMPTS E AUTO INTERACT ]
 -- ============================================================
 local cachedPrompts = {}
-
 for _, desc in ipairs(Workspace:GetDescendants()) do
-    if desc:IsA("ProximityPrompt") then table.insert(cachedPrompts, desc) end
+	if desc:IsA("ProximityPrompt") then
+		table.insert(cachedPrompts, desc)
+	end
 end
 
 table.insert(GlobalConnections, Workspace.DescendantAdded:Connect(function(desc)
-    if desc:IsA("ProximityPrompt") then 
-        table.insert(cachedPrompts, desc)
-        if State.Toggles.InstaPrompt then pcall(function() desc.HoldDuration = 0 end) end
-        pcall(function() desc.MaxActivationDistance = State.Values.PromptRange end)
-    end
+	if desc:IsA("ProximityPrompt") then
+		table.insert(cachedPrompts, desc)
+		if State.Toggles.InstaPrompt then
+			pcall(function() desc.HoldDuration = 0 end)
+		end
+		pcall(function() desc.MaxActivationDistance = State.Values.PromptRange end)
+	end
 end))
 
 table.insert(GlobalConnections, Workspace.DescendantRemoving:Connect(function(desc)
-    if desc:IsA("ProximityPrompt") then
-        for i, v in ipairs(cachedPrompts) do
-            if v == desc then table.remove(cachedPrompts, i) break end
-        end
-    end
+	if desc:IsA("ProximityPrompt") then
+		for i, v in ipairs(cachedPrompts) do
+			if v == desc then
+				table.remove(cachedPrompts, i)
+				break
+			end
+		end
+	end
 end))
 
 LogicActions.InstaPrompt = function()
-    if State.Toggles.InstaPrompt then
-        for _, prompt in ipairs(cachedPrompts) do pcall(function() prompt.HoldDuration = 0 end) end
-    end
+	if State.Toggles.InstaPrompt then
+		for _, prompt in ipairs(cachedPrompts) do
+			pcall(function() prompt.HoldDuration = 0 end)
+		end
+	end
 end
 
 LogicActions.PromptRange = function()
-    for _, prompt in ipairs(cachedPrompts) do pcall(function() prompt.MaxActivationDistance = State.Values.PromptRange end) end
+	for _, prompt in ipairs(cachedPrompts) do
+		pcall(function() prompt.MaxActivationDistance = State.Values.PromptRange end)
+	end
 end
 
 local autoInteractLoop = false
 LogicActions.AutoInteract = function()
-    if State.Toggles.AutoInteract then
-        if autoInteractLoop then return end
-        autoInteractLoop = true
-        task.spawn(function()
-            while State.Toggles.AutoInteract do
-                local char = player.Character
-                local root = char and char:FindFirstChild("HumanoidRootPart")
-                if root then
-                    for _, prompt in ipairs(cachedPrompts) do
-                        if prompt and prompt.Parent and prompt.Enabled then
-                            local part = prompt.Parent
-                            local pos = nil
-                            if part:IsA("BasePart") then pos = part.Position
-                            elseif part:IsA("Attachment") then pos = part.WorldPosition end
-                            
-                            if pos and (pos - root.Position).Magnitude <= State.Values.PromptRange then
-                                if fireproximityprompt then
-                                    pcall(function() fireproximityprompt(prompt, 1, true) end)
-                                else
-                                    pcall(function()
-                                        prompt:InputHoldBegin()
-                                        task.wait(prompt.HoldDuration)
-                                        prompt:InputHoldEnd()
-                                    end)
-                                end
-                            end
-                        end
-                    end
-                end
-                task.wait(0.1)
-            end
-            autoInteractLoop = false
-        end)
-    else
-        autoInteractLoop = false
-    end
+	if State.Toggles.AutoInteract then
+		if autoInteractLoop then return end
+		autoInteractLoop = true
+		task.spawn(function()
+			while State.Toggles.AutoInteract do
+				local char = player.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if root then
+					for _, prompt in ipairs(cachedPrompts) do
+						if prompt and prompt.Parent and prompt.Enabled then
+							local part = prompt.Parent
+							local pos = nil
+							if part:IsA("BasePart") then
+								pos = part.Position
+							elseif part:IsA("Attachment") then
+								pos = part.WorldPosition
+							end
+
+							if pos and (pos - root.Position).Magnitude <= State.Values.PromptRange then
+								if fireproximityprompt then
+									pcall(function() fireproximityprompt(prompt, 1, true) end)
+								else
+									pcall(function()
+										prompt:InputHoldBegin()
+										task.wait(prompt.HoldDuration)
+										prompt:InputHoldEnd()
+									end)
+								end
+							end
+						end
+					end
+				end
+				task.wait(0.1)
+			end
+			autoInteractLoop = false
+		end)
+	else
+		autoInteractLoop = false
+	end
 end
 
 -- ============================================================
@@ -170,52 +335,57 @@ local espHighlights = {}
 local espConn = nil
 
 local function clearESPHighlights()
-    for _, h in ipairs(espHighlights) do
-        pcall(function() h:Destroy() end)
-    end
-    espHighlights = {}
+	for _, h in ipairs(espHighlights) do
+		pcall(function() h:Destroy() end)
+	end
+	espHighlights = {}
 end
 
 local function applyESPToPlayer(plr)
-    if plr == player then return end
-    local char = plr.Character
-    if not char then return end
-    if char:FindFirstChild("_matueESP") then return end
-    local h = Instance.new("Highlight")
-    h.Name = "_matueESP"
-    h.FillColor = Color3.fromRGB(255, 0, 0)
-    h.OutlineColor = Color3.fromRGB(255, 255, 255)
-    h.FillTransparency = 0.5
-    h.OutlineTransparency = 0
-    h.Adornee = char
-    h.Parent = char
-    table.insert(espHighlights, h)
+	if plr == player then return end
+	local char = plr.Character
+	if not char then return end
+	if char:FindFirstChild("_matueESP") then return end
+
+	local h = Instance.new("Highlight")
+	h.Name = "_matueESP"
+	h.FillColor = Color3.fromRGB(255, 0, 0)
+	h.OutlineColor = Color3.fromRGB(255, 255, 255)
+	h.FillTransparency = 0.5
+	h.OutlineTransparency = 0
+	h.Adornee = char
+	h.Parent = char
+	table.insert(espHighlights, h)
 end
 
 LogicActions.ESP = function()
-    if State.Toggles.ESP then
-        clearESPHighlights()
-        for _, plr in ipairs(Players:GetPlayers()) do
-            pcall(function() applyESPToPlayer(plr) end)
-        end
-        if espConn then espConn:Disconnect() end
-        espConn = RunService.Heartbeat:Connect(function()
-            if not State.Toggles.ESP then return end
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= player then
-                    pcall(function()
-                        local char = plr.Character
-                        if char and not char:FindFirstChild("_matueESP") then
-                            applyESPToPlayer(plr)
-                        end
-                    end)
-                end
-            end
-        end)
-    else
-        if espConn then espConn:Disconnect(); espConn = nil end
-        clearESPHighlights()
-    end
+	if State.Toggles.ESP then
+		clearESPHighlights()
+		for _, plr in ipairs(Players:GetPlayers()) do
+			pcall(function() applyESPToPlayer(plr) end)
+		end
+
+		if espConn then espConn:Disconnect() end
+		espConn = RunService.Heartbeat:Connect(function()
+			if not State.Toggles.ESP then return end
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= player then
+					pcall(function()
+						local char = plr.Character
+						if char and not char:FindFirstChild("_matueESP") then
+							applyESPToPlayer(plr)
+						end
+					end)
+				end
+			end
+		end)
+	else
+		if espConn then
+			espConn:Disconnect()
+			espConn = nil
+		end
+		clearESPHighlights()
+	end
 end
 
 -- ============================================================
@@ -225,105 +395,125 @@ local antiRagdollConnection = nil
 local antiRagdollCache = {}
 
 local function cacheCharacterForRagdoll()
-    local char = player.Character
-    if not char then return false end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    local root = char:FindFirstChild("HumanoidRootPart")
-    if not hum or not root then return false end
-    
-    antiRagdollCache = { character = char, humanoid = hum, root = root }
-    return true
+	local char = player.Character
+	if not char then return false end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if not hum or not root then return false end
+
+	antiRagdollCache = {
+		character = char,
+		humanoid = hum,
+		root = root
+	}
+	return true
 end
 
 local function isRagdolledNew()
-    local hum = antiRagdollCache.humanoid
-    if not hum then return false end
+	local hum = antiRagdollCache.humanoid
+	if not hum then return false end
 
-    local state = hum:GetState()
-    if state == Enum.HumanoidStateType.Physics or state == Enum.HumanoidStateType.Ragdoll or state == Enum.HumanoidStateType.FallingDown then
-        return true
-    end
+	local state = hum:GetState()
+	if state == Enum.HumanoidStateType.Physics
+		or state == Enum.HumanoidStateType.Ragdoll
+		or state == Enum.HumanoidStateType.FallingDown then
+		return true
+	end
 
-    local endTime = player:GetAttribute("RagdollEndTime")
-    if endTime then
-        local now = workspace:GetServerTimeNow()
-        if (endTime - now) > 0 then
-            return true
-        end
-    end
-    return false
+	local endTime = player:GetAttribute("RagdollEndTime")
+	if endTime then
+		local now = Workspace:GetServerTimeNow()
+		if (endTime - now) > 0 then
+			return true
+		end
+	end
+
+	return false
 end
 
 local function removeRagdollConstraintsNew()
-    if not antiRagdollCache.character then return end
-    for _, v in ipairs(antiRagdollCache.character:GetDescendants()) do
-        if v:IsA("BallSocketConstraint") or (v:IsA("Attachment") and v.Name:find("RagdollAttachment")) then
-            pcall(function() v:Destroy() end)
-        end
-    end
+	if not antiRagdollCache.character then return end
+	for _, v in ipairs(antiRagdollCache.character:GetDescendants()) do
+		if v:IsA("BallSocketConstraint") or (v:IsA("Attachment") and v.Name:find("RagdollAttachment")) then
+			pcall(function() v:Destroy() end)
+		end
+	end
 end
 
 local function forceExitRagdollNew()
-    local hum = antiRagdollCache.humanoid
-    local root = antiRagdollCache.root
+	local hum = antiRagdollCache.humanoid
+	local root = antiRagdollCache.root
+	if not hum or not root then return end
 
-    if not hum or not root then return end
+	pcall(function()
+		player:SetAttribute("RagdollEndTime", Workspace:GetServerTimeNow())
+	end)
 
-    pcall(function() player:SetAttribute("RagdollEndTime", workspace:GetServerTimeNow()) end)
+	if hum.Health > 0 then
+		hum:ChangeState(Enum.HumanoidStateType.Running)
+	end
 
-    if hum.Health > 0 then
-        hum:ChangeState(Enum.HumanoidStateType.Running)
-    end
+	root.Anchored = false
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, math.rad(root.Orientation.Y), 0)
 
-    root.Anchored = false
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-    root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, math.rad(root.Orientation.Y), 0)
+	if Workspace.CurrentCamera.CameraSubject ~= hum then
+		Workspace.CurrentCamera.CameraSubject = hum
+	end
 
-    if workspace.CurrentCamera.CameraSubject ~= hum then
-        workspace.CurrentCamera.CameraSubject = hum
-    end
-    
-    pcall(function() 
-        local pm = player.PlayerScripts:FindFirstChild("PlayerModule") 
-        if pm then require(pm:FindFirstChild("ControlModule")):Enable() end 
-    end)
+	pcall(function()
+		local pm = player.PlayerScripts:FindFirstChild("PlayerModule")
+		if pm then
+			require(pm:FindFirstChild("ControlModule")):Enable()
+		end
+	end)
 end
 
 local function startAntiRagdoll()
-    if antiRagdollConnection then return end
-    antiRagdollConnection = RunService.RenderStepped:Connect(function()
-        if not State.Toggles.AntiRagdoll then return end
+	if antiRagdollConnection then return end
+	antiRagdollConnection = RunService.RenderStepped:Connect(function()
+		if not State.Toggles.AntiRagdoll then return end
+		if not cacheCharacterForRagdoll() then return end
 
-        if not cacheCharacterForRagdoll() then return end
+		if isRagdolledNew() then
+			removeRagdollConstraintsNew()
+			forceExitRagdollNew()
+		end
 
-        if isRagdolledNew() then
-            removeRagdollConstraintsNew()
-            forceExitRagdollNew()
-        end
-        
-        if antiRagdollCache.character then
-            for _, obj in ipairs(antiRagdollCache.character:GetDescendants()) do 
-                if obj:IsA("Motor6D") and not obj.Enabled then obj.Enabled = true end 
-            end
-        end
-    end)
+		if antiRagdollCache.character then
+			for _, obj in ipairs(antiRagdollCache.character:GetDescendants()) do
+				if obj:IsA("Motor6D") and not obj.Enabled then
+					obj.Enabled = true
+				end
+			end
+		end
+	end)
 end
 
-local function stopAntiRagdoll() 
-    if antiRagdollConnection then antiRagdollConnection:Disconnect() antiRagdollConnection = nil end 
-    antiRagdollCache = {}
+local function stopAntiRagdoll()
+	if antiRagdollConnection then
+		antiRagdollConnection:Disconnect()
+		antiRagdollConnection = nil
+	end
+	antiRagdollCache = {}
 end
 
-LogicActions.AntiRagdoll = function() 
-    if State.Toggles.AntiRagdoll then startAntiRagdoll() else stopAntiRagdoll() end 
+LogicActions.AntiRagdoll = function()
+	if State.Toggles.AntiRagdoll then
+		startAntiRagdoll()
+	else
+		stopAntiRagdoll()
+	end
 end
 
 -- ============================================================
 -- [ CONSTRUÇÃO DA INTERFACE PREMIUM ]
 -- ============================================================
 local uiParent = CoreGui:FindFirstChild("RobloxGui") or player:WaitForChild("PlayerGui")
-if uiParent:FindFirstChild("MatueMiniHub") then uiParent.MatueMiniHub:Destroy() end
+if uiParent:FindFirstChild("MatueMiniHub") then
+	uiParent.MatueMiniHub:Destroy()
+end
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "MatueMiniHub"
@@ -337,8 +527,8 @@ mainFrame.BackgroundColor3 = Theme.Background
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
 mainFrame.ClipsDescendants = true
-
 Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+
 local mainStroke = Instance.new("UIStroke", mainFrame)
 mainStroke.Color = Theme.Border
 mainStroke.Thickness = 1.5
@@ -359,7 +549,6 @@ titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 
 -- Botões de Minimizar e Fechar
 local isMinimized = false
-
 local minBtn = Instance.new("TextButton", topBar)
 minBtn.Size = UDim2.new(0, 26, 0, 26)
 minBtn.Position = UDim2.new(1, -65, 0.5, -13)
@@ -402,7 +591,7 @@ sLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 sLayout.SortOrder = Enum.SortOrder.LayoutOrder
 
 sLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-    contentArea.CanvasSize = UDim2.new(0, 0, 0, sLayout.AbsoluteContentSize.Y + 20)
+	contentArea.CanvasSize = UDim2.new(0, 0, 0, sLayout.AbsoluteContentSize.Y + 20)
 end)
 
 local sPad = Instance.new("UIPadding", contentArea)
@@ -412,49 +601,63 @@ sPad.PaddingBottom = UDim.new(0, 10)
 -- Sistema de Arrastar (Drag)
 local dragToggle, dragStart, startPos
 topBar.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragToggle = true
-        dragStart = input.Position
-        startPos = mainFrame.Position
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then dragToggle = false end
-        end)
-    end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragToggle = true
+		dragStart = input.Position
+		startPos = mainFrame.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragToggle = false
+			end
+		end)
+	end
 end)
-UserInputService.InputChanged:Connect(function(input)
-    if dragToggle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local delta = input.Position - dragStart
-        mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-    end
-end)
+
+table.insert(GlobalConnections, UserInputService.InputChanged:Connect(function(input)
+	if dragToggle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end))
 
 -- Funcionalidade Minimizar
 minBtn.Activated:Connect(function()
-    isMinimized = not isMinimized
-    if isMinimized then
-        TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, 260, 0, 45)}):Play()
-    else
-        TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, 260, 0, 310)}):Play()
-    end
+	isMinimized = not isMinimized
+	if isMinimized then
+		TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, 260, 0, 45)}):Play()
+	else
+		TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, 260, 0, 310)}):Play()
+	end
 end)
 
 -- Funcionalidade Fechar (Limpa Tudo e Destrói)
 closeBtn.Activated:Connect(function()
-    for key, _ in pairs(State.Toggles) do
-        State.Toggles[key] = false
-        if LogicActions[key] then LogicActions[key]() end
-    end
-    for _, conn in ipairs(GlobalConnections) do
-        if conn and conn.Connected then conn:Disconnect() end
-    end
-    clearESPHighlights()
-    if screenGui then screenGui:Destroy() end
+	for key, _ in pairs(State.Toggles) do
+		State.Toggles[key] = false
+		if LogicActions[key] then
+			LogicActions[key]()
+		end
+	end
+	for _, conn in ipairs(GlobalConnections) do
+		if conn and conn.Connected then
+			conn:Disconnect()
+		end
+	end
+	clearESPHighlights()
+	if screenGui then
+		screenGui:Destroy()
+	end
 end)
 
 local function hoverEffect(btn, hoverColor, defaultColor)
-    btn.MouseEnter:Connect(function() TweenService:Create(btn, Anim.Fast, {BackgroundColor3 = hoverColor}):Play() end)
-    btn.MouseLeave:Connect(function() TweenService:Create(btn, Anim.Fast, {BackgroundColor3 = defaultColor}):Play() end)
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, Anim.Fast, {BackgroundColor3 = hoverColor}):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, Anim.Fast, {BackgroundColor3 = defaultColor}):Play()
+	end)
 end
+
 hoverEffect(minBtn, Theme.SurfaceHover, Theme.Surface)
 hoverEffect(closeBtn, Theme.Border, Theme.Surface)
 
@@ -462,155 +665,132 @@ hoverEffect(closeBtn, Theme.Border, Theme.Surface)
 -- [ COMPONENTES DA UI ]
 -- ============================================================
 local function CreateToggle(titleText, stateKey)
-    local frame = Instance.new("Frame", contentArea)
-    frame.Size = UDim2.new(1, -30, 0, 48)
-    frame.BackgroundColor3 = Theme.Surface
-    frame.BorderSizePixel = 0
-    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-    local fStroke = Instance.new("UIStroke", frame)
-    fStroke.Color = Theme.Border
-    fStroke.Thickness = 1
+	local frame = Instance.new("Frame", contentArea)
+	frame.Size = UDim2.new(1, -30, 0, 48)
+	frame.BackgroundColor3 = Theme.Surface
+	frame.BorderSizePixel = 0
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 
-    local title = Instance.new("TextLabel", frame)
-    title.Size = UDim2.new(0.6, 0, 1, 0)
-    title.Position = UDim2.new(0, 15, 0, 0)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamMedium
-    title.TextSize = 13
-    title.TextColor3 = Theme.Text
-    title.Text = titleText
-    title.TextXAlignment = Enum.TextXAlignment.Left
+	local fStroke = Instance.new("UIStroke", frame)
+	fStroke.Color = Theme.Border
+	fStroke.Thickness = 1
 
-    local pill = Instance.new("Frame", frame)
-    pill.Size = UDim2.new(0, 42, 0, 22)
-    pill.AnchorPoint = Vector2.new(1, 0.5)
-    pill.Position = UDim2.new(1, -15, 0.5, 0)
-    pill.BackgroundColor3 = Theme.Background
-    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+	local title = Instance.new("TextLabel", frame)
+	title.Size = UDim2.new(0.6, 0, 1, 0)
+	title.Position = UDim2.new(0, 15, 0, 0)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamMedium
+	title.TextSize = 13
+	title.TextColor3 = Theme.Text
+	title.Text = titleText
+	title.TextXAlignment = Enum.TextXAlignment.Left
 
-    local dot = Instance.new("Frame", pill)
-    dot.Size = UDim2.new(0, 16, 0, 16)
-    dot.AnchorPoint = Vector2.new(0, 0.5)
-    dot.Position = UDim2.new(0, 3, 0.5, 0)
-    dot.BackgroundColor3 = Theme.TextMuted
-    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+	local pill = Instance.new("Frame", frame)
+	pill.Size = UDim2.new(0, 42, 0, 22)
+	pill.AnchorPoint = Vector2.new(1, 0.5)
+	pill.Position = UDim2.new(1, -15, 0.5, 0)
+	pill.BackgroundColor3 = Theme.Background
+	Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 
-    local overlay = Instance.new("TextButton", frame)
-    overlay.Size = UDim2.new(1, 0, 1, 0)
-    overlay.BackgroundTransparency = 1
-    overlay.Text = ""
+	local dot = Instance.new("Frame", pill)
+	dot.Size = UDim2.new(0, 16, 0, 16)
+	dot.AnchorPoint = Vector2.new(0, 0.5)
+	dot.Position = UDim2.new(0, 3, 0.5, 0)
+	dot.BackgroundColor3 = Theme.TextMuted
+	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
 
-    local function VisualUpdate(isActive)
-        if isActive then
-            TweenService:Create(pill, Anim.Smooth, {BackgroundColor3 = Theme.Primary}):Play()
-            TweenService:Create(dot, Anim.Bounce, {Position = UDim2.new(1, -19, 0.5, 0), BackgroundColor3 = Theme.Background}):Play()
-            TweenService:Create(fStroke, Anim.Smooth, {Color = Theme.Primary}):Play()
-            TweenService:Create(title, Anim.Smooth, {TextColor3 = Theme.Primary}):Play()
-        else
-            TweenService:Create(pill, Anim.Smooth, {BackgroundColor3 = Theme.Background}):Play()
-            TweenService:Create(dot, Anim.Bounce, {Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = Theme.TextMuted}):Play()
-            TweenService:Create(fStroke, Anim.Smooth, {Color = Theme.Border}):Play()
-            TweenService:Create(title, Anim.Smooth, {TextColor3 = Theme.Text}):Play()
-        end
-    end
-    
-    if not VisualUpdaters[stateKey] then VisualUpdaters[stateKey] = {} end
-    table.insert(VisualUpdaters[stateKey], VisualUpdate)
+	local overlay = Instance.new("TextButton", frame)
+	overlay.Size = UDim2.new(1, 0, 1, 0)
+	overlay.BackgroundTransparency = 1
+	overlay.Text = ""
 
-    overlay.Activated:Connect(function()
-        State.Toggles[stateKey] = not State.Toggles[stateKey]
-        VisualUpdate(State.Toggles[stateKey])
-        if LogicActions[stateKey] then LogicActions[stateKey]() end
-        
-        local t = TweenService:Create(frame, Anim.Fast, {Size = UDim2.new(1, -34, 0, 46)})
-        t:Play()
-        t.Completed:Wait()
-        TweenService:Create(frame, Anim.Bounce, {Size = UDim2.new(1, -30, 0, 48)}):Play()
-    end)
+	local function VisualUpdate(isActive)
+		if isActive then
+			TweenService:Create(pill, Anim.Smooth, {BackgroundColor3 = Theme.Primary}):Play()
+			TweenService:Create(dot, Anim.Bounce, {Position = UDim2.new(1, -19, 0.5, 0), BackgroundColor3 = Theme.Background}):Play()
+			TweenService:Create(fStroke, Anim.Smooth, {Color = Theme.Primary}):Play()
+			TweenService:Create(title, Anim.Smooth, {TextColor3 = Theme.Primary}):Play()
+		else
+			TweenService:Create(pill, Anim.Smooth, {BackgroundColor3 = Theme.Background}):Play()
+			TweenService:Create(dot, Anim.Bounce, {Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = Theme.TextMuted}):Play()
+			TweenService:Create(fStroke, Anim.Smooth, {Color = Theme.Border}):Play()
+			TweenService:Create(title, Anim.Smooth, {TextColor3 = Theme.Text}):Play()
+		end
+	end
 
-    overlay.MouseEnter:Connect(function() TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.SurfaceHover}):Play() end)
-    overlay.MouseLeave:Connect(function() TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.Surface}):Play() end)
+	if not VisualUpdaters[stateKey] then
+		VisualUpdaters[stateKey] = {}
+	end
+	table.insert(VisualUpdaters[stateKey], VisualUpdate)
+
+	overlay.Activated:Connect(function()
+		State.Toggles[stateKey] = not State.Toggles[stateKey]
+		VisualUpdate(State.Toggles[stateKey])
+		if LogicActions[stateKey] then
+			LogicActions[stateKey]()
+		end
+
+		local t = TweenService:Create(frame, Anim.Fast, {Size = UDim2.new(1, -34, 0, 46)})
+		t:Play()
+		t.Completed:Wait()
+		TweenService:Create(frame, Anim.Bounce, {Size = UDim2.new(1, -30, 0, 48)}):Play()
+	end)
+
+	overlay.MouseEnter:Connect(function()
+		TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.SurfaceHover}):Play()
+	end)
+	overlay.MouseLeave:Connect(function()
+		TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.Surface}):Play()
+	end)
 end
 
 local function CreateInput(titleText, valueKey)
-    local frame = Instance.new("Frame", contentArea)
-    frame.Size = UDim2.new(1, -30, 0, 42)
-    frame.BackgroundColor3 = Theme.Surface
-    frame.BorderSizePixel = 0
-    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-    local fStroke = Instance.new("UIStroke", frame)
-    fStroke.Color = Theme.Border
+	local frame = Instance.new("Frame", contentArea)
+	frame.Size = UDim2.new(1, -30, 0, 42)
+	frame.BackgroundColor3 = Theme.Surface
+	frame.BorderSizePixel = 0
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 
-    local title = Instance.new("TextLabel", frame)
-    title.Size = UDim2.new(0.6, 0, 1, 0)
-    title.Position = UDim2.new(0, 15, 0, 0)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamMedium
-    title.TextSize = 13
-    title.TextColor3 = Theme.Text
-    title.Text = titleText
-    title.TextXAlignment = Enum.TextXAlignment.Left
+	local fStroke = Instance.new("UIStroke", frame)
+	fStroke.Color = Theme.Border
 
-    local input = Instance.new("TextBox", frame)
-    input.Size = UDim2.new(0, 60, 0, 24)
-    input.AnchorPoint = Vector2.new(1, 0.5)
-    input.Position = UDim2.new(1, -10, 0.5, 0)
-    input.BackgroundColor3 = Theme.Background
-    input.BorderSizePixel = 0
-    input.Font = Enum.Font.GothamBold
-    input.TextSize = 12
-    input.TextColor3 = Theme.Primary
-    input.Text = tostring(State.Values[valueKey])
-    input.ClearTextOnFocus = false
-    Instance.new("UICorner", input).CornerRadius = UDim.new(0, 4)
-    local inputStroke = Instance.new("UIStroke", input)
-    inputStroke.Color = Theme.Border
+	local title = Instance.new("TextLabel", frame)
+	title.Size = UDim2.new(0.6, 0, 1, 0)
+	title.Position = UDim2.new(0, 15, 0, 0)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamMedium
+	title.TextSize = 13
+	title.TextColor3 = Theme.Text
+	title.Text = titleText
+	title.TextXAlignment = Enum.TextXAlignment.Left
 
-    input.FocusLost:Connect(function()
-        local val = tonumber(input.Text)
-        if val then 
-            State.Values[valueKey] = val 
-        else 
-            input.Text = tostring(State.Values[valueKey]) 
-        end
-        if LogicActions[valueKey] then LogicActions[valueKey]() end
-    end)
-end
+	local input = Instance.new("TextBox", frame)
+	input.Size = UDim2.new(0, 60, 0, 24)
+	input.AnchorPoint = Vector2.new(1, 0.5)
+	input.Position = UDim2.new(1, -10, 0.5, 0)
+	input.BackgroundColor3 = Theme.Background
+	input.BorderSizePixel = 0
+	input.Font = Enum.Font.GothamBold
+	input.TextSize = 12
+	input.TextColor3 = Theme.Primary
+	input.Text = tostring(State.Values[valueKey])
+	input.ClearTextOnFocus = false
+	Instance.new("UICorner", input).CornerRadius = UDim.new(0, 4)
 
-local function CreateButton(titleText, callback)
-    local frame = Instance.new("Frame", contentArea)
-    frame.Size = UDim2.new(1, -30, 0, 42)
-    frame.BackgroundColor3 = Theme.Surface
-    frame.BorderSizePixel = 0
-    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-    local fStroke = Instance.new("UIStroke", frame)
-    fStroke.Color = Theme.Border
+	local inputStroke = Instance.new("UIStroke", input)
+	inputStroke.Color = Theme.Border
 
-    local title = Instance.new("TextLabel", frame)
-    title.Size = UDim2.new(1, 0, 1, 0)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 13
-    title.TextColor3 = Theme.Danger
-    title.Text = titleText
-    title.TextXAlignment = Enum.TextXAlignment.Center
-
-    local overlay = Instance.new("TextButton", frame)
-    overlay.Size = UDim2.new(1, 0, 1, 0)
-    overlay.BackgroundTransparency = 1
-    overlay.Text = ""
-
-    overlay.Activated:Connect(function()
-        local t = TweenService:Create(frame, Anim.Fast, {Size = UDim2.new(1, -34, 0, 38)})
-        t:Play()
-        t.Completed:Wait()
-        TweenService:Create(frame, Anim.Bounce, {Size = UDim2.new(1, -30, 0, 42)}):Play()
-        
-        if callback then callback() end
-    end)
-
-    overlay.MouseEnter:Connect(function() TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.SurfaceHover}):Play() end)
-    overlay.MouseLeave:Connect(function() TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.Surface}):Play() end)
+	input.FocusLost:Connect(function()
+		local val = tonumber(input.Text)
+		if val then
+			State.Values[valueKey] = val
+		else
+			input.Text = tostring(State.Values[valueKey])
+		end
+		if LogicActions[valueKey] then
+			LogicActions[valueKey]()
+		end
+	end)
 end
 
 -- ============================================================
@@ -621,12 +801,15 @@ CreateToggle("Auto Interact", "AutoInteract")
 CreateInput("Prompt Range", "PromptRange")
 CreateToggle("Anti Ragdoll", "AntiRagdoll")
 CreateToggle("ESP Player", "ESP")
+CreateToggle("Anti-Lag (Massinha)", "AntiLag")
 
-CreateButton("Ativar FPS Boost (Potato)", LogicActions.FPSBoost)
-
-table.insert(GlobalConnections, player.CharacterAdded:Connect(function(char)
-    task.delay(0.7, function()
-        if State.Toggles.AntiRagdoll then startAntiRagdoll() end
-        if State.Toggles.ESP then LogicActions.ESP() end
-    end)
+table.insert(GlobalConnections, player.CharacterAdded:Connect(function()
+	task.delay(0.7, function()
+		if State.Toggles.AntiRagdoll then
+			startAntiRagdoll()
+		end
+		if State.Toggles.ESP then
+			LogicActions.ESP()
+		end
+	end)
 end))
