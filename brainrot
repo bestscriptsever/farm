@@ -4,8 +4,33 @@ local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
+local Lighting = game:GetService("Lighting")
+local TextChatService = game:GetService("TextChatService")
+local GuiService = game:GetService("GuiService")
 
 local player = Players.LocalPlayer
+while not player do
+	task.wait()
+	player = Players.LocalPlayer
+end
+
+-- Ambiente global para encerrar instâncias anteriores com segurança ao reexecutar
+local ENV
+do
+	local ok, env = pcall(function()
+		return getgenv()
+	end)
+	ENV = (ok and type(env) == "table") and env or _G
+end
+
+if type(ENV.MATUE_HUB_SHUTDOWN) == "function" then
+	pcall(ENV.MATUE_HUB_SHUTDOWN)
+end
+if type(ENV.CODE_SNIPER) == "table" and type(ENV.CODE_SNIPER.shutdown) == "function" then
+	pcall(ENV.CODE_SNIPER.shutdown)
+end
+ENV.MATUE_HUB_SHUTDOWN = nil
+ENV.CODE_SNIPER = nil
 
 -- Array para guardar conexões globais e destruí-las ao fechar o script
 local GlobalConnections = {}
@@ -18,7 +43,9 @@ local Theme = {
 	Surface = Color3.fromRGB(22, 15, 30),
 	SurfaceHover = Color3.fromRGB(35, 20, 50),
 	Primary = Color3.fromRGB(160, 60, 255),
+	PrimaryDark = Color3.fromRGB(70, 28, 115),
 	Danger = Color3.fromRGB(255, 60, 100),
+	DangerDark = Color3.fromRGB(95, 22, 42),
 	Text = Color3.fromRGB(245, 245, 250),
 	TextMuted = Color3.fromRGB(160, 150, 180),
 	Border = Color3.fromRGB(50, 30, 80)
@@ -31,7 +58,7 @@ local Anim = {
 }
 
 -- ============================================================
--- [ ESTADOS E GERENCIADORES ]
+-- [ ESTADOS E GERENCIADORES - MATUE MINI ]
 -- ============================================================
 local State = {
 	Toggles = {
@@ -49,869 +76,1243 @@ local State = {
 local LogicActions = {}
 local VisualUpdaters = {}
 local screenGui = nil
+local mainFrame = nil
+local sniperShutdown = nil
 
 -- ============================================================
 -- [ LÓGICA: ANTI-LAG ULTRA / REAL-TIME + ANTI-DESSINC ]
 -- ============================================================
-local Lighting = game:GetService("Lighting")
+do
+	local ZERO_RANGE = NumberRange.new(0, 0)
+	local INVISIBLE_SEQ = NumberSequence.new(1)
+	local SMOOTH_PLASTIC = Enum.Material.SmoothPlastic
+	local MAX_FRAME_BUDGET = 0.002
 
-local ZERO_RANGE = NumberRange.new(0, 0)
-local INVISIBLE_SEQ = NumberSequence.new(1)
-local SMOOTH_PLASTIC = Enum.Material.SmoothPlastic
-local MAX_FRAME_BUDGET = 0.002 -- Limite de 2ms por frame para evitar travamento/dessincronização
+	local antiLagConns = {}
+	local antiLagSessionId = 0
 
-local antiLagConns = {}
-local antiLagSessionId = 0
+	local pendingQueue = {}
+	local pendingSet = {}
+	local queueHead = 1
+	local queueTail = 0
 
--- Fila O(1) processada por orçamento de tempo no Heartbeat
-local pendingQueue = {}
-local pendingSet = {}
-local queueHead = 1
-local queueTail = 0
-
-local function resetAntiLagQueue()
-	pendingQueue = {}
-	pendingSet = {}
-	queueHead = 1
-	queueTail = 0
-end
-
-local function enqueueObject(obj)
-	if not obj or not obj.Parent or obj.Name == "_matueESP" then return end
-	if not pendingSet[obj] then
-		pendingSet[obj] = true
-		queueTail += 1
-		pendingQueue[queueTail] = obj
+	local function resetAntiLagQueue()
+		pendingQueue = {}
+		pendingSet = {}
+		queueHead = 1
+		queueTail = 0
 	end
-end
 
-local function safeDestroy(obj)
-	task.defer(function()
-		if obj and obj.Parent then
-			pcall(obj.Destroy, obj)
+	local function enqueueObject(obj)
+		if not obj or not obj.Parent or obj.Name == "_matueESP" then return end
+		if not pendingSet[obj] then
+			pendingSet[obj] = true
+			queueTail += 1
+			pendingQueue[queueTail] = obj
 		end
-	end)
-end
-
-local function clearMeshTexture(meshPart)
-	meshPart.TextureID = ""
-end
-
-local function neutralizeParticle(obj)
-	obj.Enabled = false
-	obj.Rate = 0
-	obj.Lifetime = ZERO_RANGE
-	obj.Transparency = INVISIBLE_SEQ
-	obj:Clear()
-end
-
-local function neutralizeTrail(obj)
-	obj.Enabled = false
-	obj.Lifetime = 0
-	obj.Transparency = INVISIBLE_SEQ
-end
-
-local function neutralizeBeam(obj)
-	obj.Enabled = false
-	obj.Transparency = INVISIBLE_SEQ
-end
-
-local function neutralizeFire(obj)
-	obj.Enabled = false
-	obj.Size = 0
-	obj.Heat = 0
-end
-
-local function neutralizeSmoke(obj)
-	obj.Enabled = false
-	obj.Opacity = 0
-	obj.Size = 0
-end
-
-local function neutralizeLight(obj)
-	obj.Enabled = false
-	obj.Shadows = false
-	obj.Brightness = 0
-	obj.Range = 0
-end
-
-local function disableGenericEffect(obj)
-	obj.Enabled = false
-end
-
-local function neutralizeExplosion(obj)
-	obj.Visible = false
-end
-
-local function hideDecalOrTexture(obj)
-	if obj.Transparency ~= 1 then
-		obj.Transparency = 1
 	end
-end
 
-local function clearSpecialMesh(obj)
-	if obj.TextureId ~= "" then
-		obj.TextureId = ""
+	local function safeDestroy(obj)
+		task.defer(function()
+			if obj and obj.Parent then
+				pcall(obj.Destroy, obj)
+			end
+		end)
 	end
-end
 
-local function neutralizeAtmosphere(obj)
-	obj.Density = 0
-	obj.Glare = 0
-	obj.Haze = 0
-end
+	local function clearMeshTexture(meshPart)
+		meshPart.TextureID = ""
+	end
 
-local function neutralizeClouds(obj)
-	obj.Enabled = false
-	obj.Cover = 0
-end
+	local function neutralizeParticle(obj)
+		obj.Enabled = false
+		obj.Rate = 0
+		obj.Lifetime = ZERO_RANGE
+		obj.Transparency = INVISIBLE_SEQ
+		obj:Clear()
+	end
 
-local function disableHighlight(obj)
-	if obj.Name ~= "_matueESP" then
+	local function neutralizeTrail(obj)
+		obj.Enabled = false
+		obj.Lifetime = 0
+		obj.Transparency = INVISIBLE_SEQ
+	end
+
+	local function neutralizeBeam(obj)
+		obj.Enabled = false
+		obj.Transparency = INVISIBLE_SEQ
+	end
+
+	local function neutralizeFire(obj)
+		obj.Enabled = false
+		obj.Size = 0
+		obj.Heat = 0
+	end
+
+	local function neutralizeSmoke(obj)
+		obj.Enabled = false
+		obj.Opacity = 0
+		obj.Size = 0
+	end
+
+	local function neutralizeLight(obj)
+		obj.Enabled = false
+		obj.Shadows = false
+		obj.Brightness = 0
+		obj.Range = 0
+	end
+
+	local function disableGenericEffect(obj)
 		obj.Enabled = false
 	end
-end
 
--- Despacho rápido O(1) por ClassName para neutralizar efeitos no exato instante que nascem
-local InstantHandlers = {
-	ParticleEmitter = neutralizeParticle,
-	Trail = neutralizeTrail,
-	Beam = neutralizeBeam,
-	Fire = neutralizeFire,
-	Smoke = neutralizeSmoke,
-	Sparkles = disableGenericEffect,
-	Explosion = neutralizeExplosion,
-	PointLight = neutralizeLight,
-	SpotLight = neutralizeLight,
-	SurfaceLight = neutralizeLight,
-	Decal = hideDecalOrTexture,
-	Texture = hideDecalOrTexture,
-	SpecialMesh = clearSpecialMesh,
-	Highlight = disableHighlight,
-	BlurEffect = disableGenericEffect,
-	SunRaysEffect = disableGenericEffect,
-	ColorCorrectionEffect = disableGenericEffect,
-	BloomEffect = disableGenericEffect,
-	DepthOfFieldEffect = disableGenericEffect,
-	Atmosphere = neutralizeAtmosphere,
-	Clouds = neutralizeClouds,
-
-	-- Acessórios, roupas clássicas, roupas 3D (Layered) e texturas PBR pesadas
-	Accessory = safeDestroy,
-	Hat = safeDestroy,
-	Shirt = safeDestroy,
-	Pants = safeDestroy,
-	ShirtGraphic = safeDestroy,
-	CharacterMesh = safeDestroy,
-	SurfaceAppearance = safeDestroy,
-	WrapLayer = safeDestroy,
-	WrapTarget = safeDestroy
-}
-
-local function simplifyGeometry(obj)
-	if not obj or not obj.Parent or obj.Name == "_matueESP" then return end
-	if obj:IsA("BasePart") and not obj:IsA("Terrain") then
-		if obj.Material ~= SMOOTH_PLASTIC then
-			obj.Material = SMOOTH_PLASTIC
-		end
-		if obj.Reflectance ~= 0 then
-			obj.Reflectance = 0
-		end
-		if obj.CastShadow then
-			obj.CastShadow = false
-		end
-		if obj.ClassName == "MeshPart" and obj.TextureID ~= "" then
-			pcall(clearMeshTexture, obj)
-		end
-	end
-end
-
--- Retorna true se já foi neutralizado imediatamente em tempo real
-local function handleObjectRealtime(obj)
-	if not obj or not obj.Parent or obj.Name == "_matueESP" then
-		return true
+	local function neutralizeExplosion(obj)
+		obj.Visible = false
 	end
 
-	local handler = InstantHandlers[obj.ClassName]
-	if handler then
-		pcall(handler, obj)
-		return true
-	end
-
-	return false
-end
-
-local function processObjectFull(obj)
-	if not handleObjectRealtime(obj) then
-		pcall(simplifyGeometry, obj)
-	end
-end
-
-local function queueCharacterClean(char)
-	if not char or not char.Parent then return end
-	for _, item in ipairs(char:GetDescendants()) do
-		if not handleObjectRealtime(item) then
-			enqueueObject(item)
+	local function hideDecalOrTexture(obj)
+		if obj.Transparency ~= 1 then
+			obj.Transparency = 1
 		end
 	end
-end
 
-local function optimizeLightingAndTerrain()
-	pcall(function()
-		local renderSettings = settings().Rendering
-		renderSettings.QualityLevel = Enum.QualityLevel.Level01
-		pcall(function()
-			renderSettings.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
-		end)
-	end)
-
-	pcall(function()
-		Lighting.GlobalShadows = false
-		Lighting.FogStart = 9e9
-		Lighting.FogEnd = 9e9
-		Lighting.ShadowSoftness = 0
-		Lighting.EnvironmentDiffuseScale = 0
-		Lighting.EnvironmentSpecularScale = 0
-		Lighting.Brightness = 1
-
-		for _, effect in ipairs(Lighting:GetDescendants()) do
-			handleObjectRealtime(effect)
-		end
-	end)
-
-	pcall(function()
-		local Terrain = Workspace.Terrain
-		if Terrain then
-			Terrain.WaterWaveSize = 0
-			Terrain.WaterWaveSpeed = 0
-			Terrain.WaterReflectance = 0
-			Terrain.WaterTransparency = 0
-			Terrain.Decoration = false
-		end
-	end)
-end
-
-local function disconnectAntiLag()
-	for _, conn in ipairs(antiLagConns) do
-		if conn and conn.Connected then
-			conn:Disconnect()
+	local function clearSpecialMesh(obj)
+		if obj.TextureId ~= "" then
+			obj.TextureId = ""
 		end
 	end
-	antiLagConns = {}
-	resetAntiLagQueue()
-end
 
-local function hookRealtimeContainer(container)
-	if not container then return end
-	table.insert(antiLagConns, container.DescendantAdded:Connect(function(obj)
-		if not State.Toggles.AntiLag then return end
-		-- Efeitos, luzes, texturas e acessórios morrem instantaneamente em tempo real
-		if not handleObjectRealtime(obj) then
-			-- Partes/meshes vão para a fila de 2ms/frame para nunca congelar em ondas pesadas
-			if obj:IsA("BasePart") then
-				enqueueObject(obj)
+	local function neutralizeAtmosphere(obj)
+		obj.Density = 0
+		obj.Glare = 0
+		obj.Haze = 0
+	end
+
+	local function neutralizeClouds(obj)
+		obj.Enabled = false
+		obj.Cover = 0
+	end
+
+	local function disableHighlight(obj)
+		if obj.Name ~= "_matueESP" then
+			obj.Enabled = false
+		end
+	end
+
+	local InstantHandlers = {
+		ParticleEmitter = neutralizeParticle,
+		Trail = neutralizeTrail,
+		Beam = neutralizeBeam,
+		Fire = neutralizeFire,
+		Smoke = neutralizeSmoke,
+		Sparkles = disableGenericEffect,
+		Explosion = neutralizeExplosion,
+		PointLight = neutralizeLight,
+		SpotLight = neutralizeLight,
+		SurfaceLight = neutralizeLight,
+		Decal = hideDecalOrTexture,
+		Texture = hideDecalOrTexture,
+		SpecialMesh = clearSpecialMesh,
+		Highlight = disableHighlight,
+		BlurEffect = disableGenericEffect,
+		SunRaysEffect = disableGenericEffect,
+		ColorCorrectionEffect = disableGenericEffect,
+		BloomEffect = disableGenericEffect,
+		DepthOfFieldEffect = disableGenericEffect,
+		Atmosphere = neutralizeAtmosphere,
+		Clouds = neutralizeClouds,
+
+		Accessory = safeDestroy,
+		Hat = safeDestroy,
+		Shirt = safeDestroy,
+		Pants = safeDestroy,
+		ShirtGraphic = safeDestroy,
+		CharacterMesh = safeDestroy,
+		SurfaceAppearance = safeDestroy,
+		WrapLayer = safeDestroy,
+		WrapTarget = safeDestroy
+	}
+
+	local function simplifyGeometry(obj)
+		if not obj or not obj.Parent or obj.Name == "_matueESP" then return end
+		if obj:IsA("BasePart") and not obj:IsA("Terrain") then
+			if obj.Material ~= SMOOTH_PLASTIC then
+				obj.Material = SMOOTH_PLASTIC
+			end
+			if obj.Reflectance ~= 0 then
+				obj.Reflectance = 0
+			end
+			if obj.CastShadow then
+				obj.CastShadow = false
+			end
+			if obj.ClassName == "MeshPart" and obj.TextureID ~= "" then
+				pcall(clearMeshTexture, obj)
 			end
 		end
-	end))
-end
-
-LogicActions.AntiLag = function()
-	antiLagSessionId += 1
-	local currentSession = antiLagSessionId
-
-	disconnectAntiLag()
-
-	if not State.Toggles.AntiLag then
-		return
 	end
 
-	optimizeLightingAndTerrain()
+	local function handleObjectRealtime(obj)
+		if not obj or not obj.Parent or obj.Name == "_matueESP" then
+			return true
+		end
 
-	-- 1. Interceptação em tempo real no Workspace, Lighting e Câmera (efeitos de tela/skills)
-	hookRealtimeContainer(Workspace)
-	hookRealtimeContainer(Lighting)
-	if Workspace.CurrentCamera then
-		hookRealtimeContainer(Workspace.CurrentCamera)
+		local handler = InstantHandlers[obj.ClassName]
+		if handler then
+			pcall(handler, obj)
+			return true
+		end
+
+		return false
 	end
 
-	-- Limpeza imediata quando qualquer jogador nasce/respawna
-	local function hookPlayer(plr)
-		table.insert(antiLagConns, plr.CharacterAdded:Connect(function(char)
-			if not State.Toggles.AntiLag then return end
-			task.defer(function()
-				if State.Toggles.AntiLag and char and char.Parent then
-					queueCharacterClean(char)
-				end
+	local function processObjectFull(obj)
+		if not handleObjectRealtime(obj) then
+			pcall(simplifyGeometry, obj)
+		end
+	end
+
+	local function queueCharacterClean(char)
+		if not char or not char.Parent then return end
+		for _, item in ipairs(char:GetDescendants()) do
+			if not handleObjectRealtime(item) then
+				enqueueObject(item)
+			end
+		end
+	end
+
+	local function optimizeLightingAndTerrain()
+		pcall(function()
+			local renderSettings = settings().Rendering
+			renderSettings.QualityLevel = Enum.QualityLevel.Level01
+			pcall(function()
+				renderSettings.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
 			end)
+		end)
+
+		pcall(function()
+			Lighting.GlobalShadows = false
+			Lighting.FogStart = 9e9
+			Lighting.FogEnd = 9e9
+			Lighting.ShadowSoftness = 0
+			Lighting.EnvironmentDiffuseScale = 0
+			Lighting.EnvironmentSpecularScale = 0
+			Lighting.Brightness = 1
+
+			for _, effect in ipairs(Lighting:GetDescendants()) do
+				handleObjectRealtime(effect)
+			end
+		end)
+
+		pcall(function()
+			local Terrain = Workspace.Terrain
+			if Terrain then
+				Terrain.WaterWaveSize = 0
+				Terrain.WaterWaveSpeed = 0
+				Terrain.WaterReflectance = 0
+				Terrain.WaterTransparency = 0
+				Terrain.Decoration = false
+			end
+		end)
+	end
+
+	local function disconnectAntiLag()
+		for _, conn in ipairs(antiLagConns) do
+			if conn and conn.Connected then
+				conn:Disconnect()
+			end
+		end
+		antiLagConns = {}
+		resetAntiLagQueue()
+	end
+
+	local function hookRealtimeContainer(container)
+		if not container then return end
+		table.insert(antiLagConns, container.DescendantAdded:Connect(function(obj)
+			if not State.Toggles.AntiLag then return end
+			if not handleObjectRealtime(obj) then
+				if obj:IsA("BasePart") then
+					enqueueObject(obj)
+				end
+			end
 		end))
 	end
 
-	for _, plr in ipairs(Players:GetPlayers()) do
-		hookPlayer(plr)
-		if plr.Character then
-			queueCharacterClean(plr.Character)
-		end
-	end
+	LogicActions.AntiLag = function()
+		antiLagSessionId += 1
+		local currentSession = antiLagSessionId
 
-	table.insert(antiLagConns, Players.PlayerAdded:Connect(function(plr)
-		if State.Toggles.AntiLag then
+		disconnectAntiLag()
+
+		if not State.Toggles.AntiLag then
+			return
+		end
+
+		optimizeLightingAndTerrain()
+
+		hookRealtimeContainer(Workspace)
+		hookRealtimeContainer(Lighting)
+		if Workspace.CurrentCamera then
+			hookRealtimeContainer(Workspace.CurrentCamera)
+		end
+
+		local function hookPlayer(plr)
+			table.insert(antiLagConns, plr.CharacterAdded:Connect(function(char)
+				if not State.Toggles.AntiLag then return end
+				task.defer(function()
+					if State.Toggles.AntiLag and char and char.Parent then
+						queueCharacterClean(char)
+					end
+				end)
+			end))
+		end
+
+		for _, plr in ipairs(Players:GetPlayers()) do
 			hookPlayer(plr)
+			if plr.Character then
+				queueCharacterClean(plr.Character)
+			end
 		end
-	end))
 
-	-- 2. Processador da fila com orçamento de 2ms por frame (mantém FPS alto e 100% sincronizado)
-	table.insert(antiLagConns, RunService.Heartbeat:Connect(function()
-		if not State.Toggles.AntiLag then return end
-		if queueHead > queueTail then return end
+		table.insert(antiLagConns, Players.PlayerAdded:Connect(function(plr)
+			if State.Toggles.AntiLag then
+				hookPlayer(plr)
+			end
+		end))
 
-		local startTime = os.clock()
-		while queueHead <= queueTail do
-			local obj = pendingQueue[queueHead]
-			pendingQueue[queueHead] = nil
-			queueHead += 1
+		table.insert(antiLagConns, RunService.Heartbeat:Connect(function()
+			if not State.Toggles.AntiLag then return end
+			if queueHead > queueTail then return end
 
-			if obj then
-				pendingSet[obj] = nil
-				if obj.Parent then
-					processObjectFull(obj)
+			local startTime = os.clock()
+			while queueHead <= queueTail do
+				local obj = pendingQueue[queueHead]
+				pendingQueue[queueHead] = nil
+				queueHead += 1
+
+				if obj then
+					pendingSet[obj] = nil
+					if obj.Parent then
+						processObjectFull(obj)
+					end
+				end
+
+				if (os.clock() - startTime) >= MAX_FRAME_BUDGET then
+					break
 				end
 			end
 
-			if (os.clock() - startTime) >= MAX_FRAME_BUDGET then
-				break
+			if queueHead > queueTail then
+				queueHead = 1
+				queueTail = 0
 			end
-		end
+		end))
 
-		if queueHead > queueTail then
-			queueHead = 1
-			queueTail = 0
-		end
-	end))
+		task.spawn(function()
+			local descendants = Workspace:GetDescendants()
+			local startTime = os.clock()
 
-	-- 3. Varredura inicial do mapa respeitando o orçamento de 2ms por frame (não trava ao ativar)
-	task.spawn(function()
-		local descendants = Workspace:GetDescendants()
-		local startTime = os.clock()
+			for _, obj in ipairs(descendants) do
+				if not State.Toggles.AntiLag or antiLagSessionId ~= currentSession then
+					return
+				end
 
-		for _, obj in ipairs(descendants) do
-			if not State.Toggles.AntiLag or antiLagSessionId ~= currentSession then
-				return
-			end
+				processObjectFull(obj)
 
-			processObjectFull(obj)
-
-			if (os.clock() - startTime) >= MAX_FRAME_BUDGET then
-				RunService.Heartbeat:Wait()
-				startTime = os.clock()
-			end
-		end
-	end)
-
-	-- 4. Manutenção leve a cada 2s (reaplica iluminação/terreno e garante personagens limpos sem stutter)
-	task.spawn(function()
-		while State.Toggles.AntiLag and antiLagSessionId == currentSession do
-			task.wait(2)
-			if not State.Toggles.AntiLag or antiLagSessionId ~= currentSession then
-				break
-			end
-
-			optimizeLightingAndTerrain()
-
-			for _, plr in ipairs(Players:GetPlayers()) do
-				if plr.Character then
-					queueCharacterClean(plr.Character)
+				if (os.clock() - startTime) >= MAX_FRAME_BUDGET then
+					RunService.Heartbeat:Wait()
+					startTime = os.clock()
 				end
 			end
-		end
-	end)
+		end)
+
+		task.spawn(function()
+			while State.Toggles.AntiLag and antiLagSessionId == currentSession do
+				task.wait(2)
+				if not State.Toggles.AntiLag or antiLagSessionId ~= currentSession then
+					break
+				end
+
+				optimizeLightingAndTerrain()
+
+				for _, plr in ipairs(Players:GetPlayers()) do
+					if plr.Character then
+						queueCharacterClean(plr.Character)
+					end
+				end
+			end
+		end)
+	end
 end
 
 -- ============================================================
 -- [ LÓGICA: PROMPTS E AUTO INTERACT ]
 -- ============================================================
-local cachedPrompts = {}
-for _, desc in ipairs(Workspace:GetDescendants()) do
-	if desc:IsA("ProximityPrompt") then
-		table.insert(cachedPrompts, desc)
-	end
-end
-
-table.insert(GlobalConnections, Workspace.DescendantAdded:Connect(function(desc)
-	if desc:IsA("ProximityPrompt") then
-		table.insert(cachedPrompts, desc)
-		if State.Toggles.InstaPrompt then
-			pcall(function() desc.HoldDuration = 0 end)
+do
+	local cachedPrompts = {}
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") then
+			table.insert(cachedPrompts, desc)
 		end
-		pcall(function() desc.MaxActivationDistance = State.Values.PromptRange end)
 	end
-end))
 
-table.insert(GlobalConnections, Workspace.DescendantRemoving:Connect(function(desc)
-	if desc:IsA("ProximityPrompt") then
-		for i, v in ipairs(cachedPrompts) do
-			if v == desc then
-				table.remove(cachedPrompts, i)
-				break
+	table.insert(GlobalConnections, Workspace.DescendantAdded:Connect(function(desc)
+		if desc:IsA("ProximityPrompt") then
+			table.insert(cachedPrompts, desc)
+			if State.Toggles.InstaPrompt then
+				pcall(function() desc.HoldDuration = 0 end)
+			end
+			pcall(function() desc.MaxActivationDistance = State.Values.PromptRange end)
+		end
+	end))
+
+	table.insert(GlobalConnections, Workspace.DescendantRemoving:Connect(function(desc)
+		if desc:IsA("ProximityPrompt") then
+			for i, v in ipairs(cachedPrompts) do
+				if v == desc then
+					table.remove(cachedPrompts, i)
+					break
+				end
+			end
+		end
+	end))
+
+	LogicActions.InstaPrompt = function()
+		if State.Toggles.InstaPrompt then
+			for _, prompt in ipairs(cachedPrompts) do
+				pcall(function() prompt.HoldDuration = 0 end)
 			end
 		end
 	end
-end))
 
-LogicActions.InstaPrompt = function()
-	if State.Toggles.InstaPrompt then
+	LogicActions.PromptRange = function()
 		for _, prompt in ipairs(cachedPrompts) do
-			pcall(function() prompt.HoldDuration = 0 end)
+			pcall(function() prompt.MaxActivationDistance = State.Values.PromptRange end)
 		end
 	end
-end
 
-LogicActions.PromptRange = function()
-	for _, prompt in ipairs(cachedPrompts) do
-		pcall(function() prompt.MaxActivationDistance = State.Values.PromptRange end)
-	end
-end
+	local autoInteractLoop = false
+	LogicActions.AutoInteract = function()
+		if State.Toggles.AutoInteract then
+			if autoInteractLoop then return end
+			autoInteractLoop = true
+			task.spawn(function()
+				while State.Toggles.AutoInteract do
+					local char = player.Character
+					local root = char and char:FindFirstChild("HumanoidRootPart")
+					if root then
+						for _, prompt in ipairs(cachedPrompts) do
+							if prompt and prompt.Parent and prompt.Enabled then
+								local part = prompt.Parent
+								local pos = nil
+								if part:IsA("BasePart") then
+									pos = part.Position
+								elseif part:IsA("Attachment") then
+									pos = part.WorldPosition
+								end
 
-local autoInteractLoop = false
-LogicActions.AutoInteract = function()
-	if State.Toggles.AutoInteract then
-		if autoInteractLoop then return end
-		autoInteractLoop = true
-		task.spawn(function()
-			while State.Toggles.AutoInteract do
-				local char = player.Character
-				local root = char and char:FindFirstChild("HumanoidRootPart")
-				if root then
-					for _, prompt in ipairs(cachedPrompts) do
-						if prompt and prompt.Parent and prompt.Enabled then
-							local part = prompt.Parent
-							local pos = nil
-							if part:IsA("BasePart") then
-								pos = part.Position
-							elseif part:IsA("Attachment") then
-								pos = part.WorldPosition
-							end
-
-							if pos and (pos - root.Position).Magnitude <= State.Values.PromptRange then
-								if fireproximityprompt then
-									pcall(function() fireproximityprompt(prompt, 1, true) end)
-								else
-									pcall(function()
-										prompt:InputHoldBegin()
-										task.wait(prompt.HoldDuration)
-										prompt:InputHoldEnd()
-									end)
+								if pos and (pos - root.Position).Magnitude <= State.Values.PromptRange then
+									if fireproximityprompt then
+										pcall(function() fireproximityprompt(prompt, 1, true) end)
+									else
+										pcall(function()
+											prompt:InputHoldBegin()
+											task.wait(prompt.HoldDuration)
+											prompt:InputHoldEnd()
+										end)
+									end
 								end
 							end
 						end
 					end
+					task.wait(0.1)
 				end
-				task.wait(0.1)
-			end
+				autoInteractLoop = false
+			end)
+		else
 			autoInteractLoop = false
-		end)
-	else
-		autoInteractLoop = false
+		end
 	end
 end
 
 -- ============================================================
 -- [ LÓGICA: ESP PLAYER (ANTI-INVISÍVEL + QUALQUER DISTÂNCIA) ]
 -- ============================================================
-local ESP_COLOR_NORMAL = Color3.fromRGB(255, 45, 75)
-local ESP_COLOR_INVIS = Color3.fromRGB(255, 230, 0)
-local ESP_DEFAULT_BOX_SIZE = Vector3.new(4, 5.5, 2)
+local clearESPHighlights
+do
+	local ESP_COLOR_NORMAL = Color3.fromRGB(255, 45, 75)
+	local ESP_COLOR_INVIS = Color3.fromRGB(255, 230, 0)
+	local ESP_DEFAULT_BOX_SIZE = Vector3.new(4, 5.5, 2)
 
-local espEntries = {}
-local espFolder = nil
-local espConns = {}
-local espLastTick = 0
+	local espEntries = {}
+	local espFolder = nil
+	local espConns = {}
+	local espLastTick = 0
 
-local function getESPFolder()
-	if espFolder and espFolder.Parent then
-		return espFolder
-	end
-
-	local parent = (screenGui and screenGui.Parent and screenGui)
-		or CoreGui:FindFirstChild("RobloxGui")
-		or player:FindFirstChildOfClass("PlayerGui")
-	if not parent then return nil end
-
-	local existing = parent:FindFirstChild("_matueESP_Folder")
-	if existing then
-		existing:Destroy()
-	end
-
-	local folder = Instance.new("Folder")
-	folder.Name = "_matueESP_Folder"
-	folder.Parent = parent
-	espFolder = folder
-	return folder
-end
-
-local function destroyESPEntry(plr)
-	local entry = espEntries[plr]
-	if not entry then return end
-	espEntries[plr] = nil
-
-	pcall(function() if entry.highlight then entry.highlight:Destroy() end end)
-	pcall(function() if entry.box then entry.box:Destroy() end end)
-	pcall(function() if entry.billboard then entry.billboard:Destroy() end end)
-end
-
-local function clearESPHighlights()
-	for _, conn in ipairs(espConns) do
-		if conn and conn.Connected then
-			conn:Disconnect()
+	local function getESPFolder()
+		if espFolder and espFolder.Parent then
+			return espFolder
 		end
-	end
-	espConns = {}
 
-	for plr, _ in pairs(espEntries) do
-		destroyESPEntry(plr)
-	end
-	espEntries = {}
+		local parent = (screenGui and screenGui.Parent and screenGui)
+			or CoreGui:FindFirstChild("RobloxGui")
+			or player:FindFirstChildOfClass("PlayerGui")
+		if not parent then return nil end
 
-	if espFolder then
-		pcall(function() espFolder:Destroy() end)
-		espFolder = nil
-	end
-end
+		local existing = parent:FindFirstChild("_matueESP_Folder")
+		if existing then
+			existing:Destroy()
+		end
 
-local function getCharacterAnchor(char)
-	if not char or not char.Parent then return nil end
-	local anchor = char:FindFirstChild("HumanoidRootPart")
-		or char.PrimaryPart
-		or char:FindFirstChild("UpperTorso")
-		or char:FindFirstChild("Torso")
-		or char:FindFirstChild("Head")
-	if anchor and anchor:IsA("BasePart") then
-		return anchor
+		local folder = Instance.new("Folder")
+		folder.Name = "_matueESP_Folder"
+		folder.Parent = parent
+		espFolder = folder
+		return folder
 	end
-	return char:FindFirstChildWhichIsA("BasePart", true)
-end
 
-local function isCharacterInvisible(char)
-	local hasBodyPart = false
-	for _, desc in ipairs(char:GetDescendants()) do
-		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
-			hasBodyPart = true
-			if desc.Transparency < 0.9 and desc.LocalTransparencyModifier < 0.9 then
-				return false
+	local function destroyESPEntry(plr)
+		local entry = espEntries[plr]
+		if not entry then return end
+		espEntries[plr] = nil
+
+		pcall(function() if entry.highlight then entry.highlight:Destroy() end end)
+		pcall(function() if entry.box then entry.box:Destroy() end end)
+		pcall(function() if entry.billboard then entry.billboard:Destroy() end end)
+	end
+
+	clearESPHighlights = function()
+		for _, conn in ipairs(espConns) do
+			if conn and conn.Connected then
+				conn:Disconnect()
 			end
 		end
+		espConns = {}
+
+		for plr, _ in pairs(espEntries) do
+			destroyESPEntry(plr)
+		end
+		espEntries = {}
+
+		if espFolder then
+			pcall(function() espFolder:Destroy() end)
+			espFolder = nil
+		end
 	end
-	-- Se todas as partes do corpo estão transparentes (ou removidas sobrando só o root), está invisível
-	return true
-end
 
-local function getOrCreateESPEntry(plr)
-	local folder = getESPFolder()
-	if not folder then return nil end
+	local function getCharacterAnchor(char)
+		if not char or not char.Parent then return nil end
+		local anchor = char:FindFirstChild("HumanoidRootPart")
+			or char.PrimaryPart
+			or char:FindFirstChild("UpperTorso")
+			or char:FindFirstChild("Torso")
+			or char:FindFirstChild("Head")
+		if anchor and anchor:IsA("BasePart") then
+			return anchor
+		end
+		return char:FindFirstChildWhichIsA("BasePart", true)
+	end
 
-	local entry = espEntries[plr]
-	if entry
-		and entry.box and entry.box.Parent
-		and entry.billboard and entry.billboard.Parent
-		and entry.highlight and entry.highlight.Parent then
+	local function isCharacterInvisible(char)
+		for _, desc in ipairs(char:GetDescendants()) do
+			if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
+				if desc.Transparency < 0.9 and desc.LocalTransparencyModifier < 0.9 then
+					return false
+				end
+			end
+		end
+		return true
+	end
+
+	local function getOrCreateESPEntry(plr)
+		local folder = getESPFolder()
+		if not folder then return nil end
+
+		local entry = espEntries[plr]
+		if entry
+			and entry.box and entry.box.Parent
+			and entry.billboard and entry.billboard.Parent
+			and entry.highlight and entry.highlight.Parent then
+			return entry
+		end
+
+		destroyESPEntry(plr)
+
+		local h = Instance.new("Highlight")
+		h.Name = "_matueESP"
+		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		h.FillColor = ESP_COLOR_NORMAL
+		h.OutlineColor = Color3.fromRGB(255, 255, 255)
+		h.FillTransparency = 0.55
+		h.OutlineTransparency = 0
+		h.Enabled = false
+		h.Parent = folder
+
+		local box = Instance.new("BoxHandleAdornment")
+		box.Name = "_matueESP"
+		box.AlwaysOnTop = true
+		box.ZIndex = 10
+		box.Size = ESP_DEFAULT_BOX_SIZE
+		box.Color3 = ESP_COLOR_NORMAL
+		box.Transparency = 0.55
+		box.Visible = false
+		box.Parent = folder
+
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "_matueESP"
+		bb.AlwaysOnTop = true
+		bb.MaxDistance = math.huge
+		bb.Size = UDim2.fromOffset(160, 40)
+		bb.StudsOffset = Vector3.new(0, 3.5, 0)
+		bb.ResetOnSpawn = false
+		bb.Enabled = false
+		bb.Parent = folder
+
+		local label = Instance.new("TextLabel")
+		label.Name = "_matueESP"
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.GothamBold
+		label.TextSize = 12
+		label.TextColor3 = Color3.fromRGB(255, 255, 255)
+		label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+		label.TextStrokeTransparency = 0
+		label.TextWrapped = false
+		label.Parent = bb
+
+		entry = {
+			highlight = h,
+			box = box,
+			billboard = bb,
+			label = label
+		}
+		espEntries[plr] = entry
 		return entry
 	end
 
-	destroyESPEntry(plr)
+	local function updateESPForPlayer(plr, refPos)
+		if plr == player then return end
 
-	-- Camada 1: Highlight (contorno nítido quando visível)
-	local h = Instance.new("Highlight")
-	h.Name = "_matueESP"
-	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-	h.FillColor = ESP_COLOR_NORMAL
-	h.OutlineColor = Color3.fromRGB(255, 255, 255)
-	h.FillTransparency = 0.55
-	h.OutlineTransparency = 0
-	h.Enabled = false
-	h.Parent = folder
+		local char = plr.Character
+		local anchor = getCharacterAnchor(char)
 
-	-- Camada 2: BoxHandleAdornment (renderiza mesmo com Transparency = 1 / invisível, sem limite de 31)
-	local box = Instance.new("BoxHandleAdornment")
-	box.Name = "_matueESP"
-	box.AlwaysOnTop = true
-	box.ZIndex = 10
-	box.Size = ESP_DEFAULT_BOX_SIZE
-	box.Color3 = ESP_COLOR_NORMAL
-	box.Transparency = 0.55
-	box.Visible = false
-	box.Parent = folder
-
-	-- Camada 3: BillboardGui (nome, distância e aviso [INVISÍVEL] a qualquer distância)
-	local bb = Instance.new("BillboardGui")
-	bb.Name = "_matueESP"
-	bb.AlwaysOnTop = true
-	bb.MaxDistance = math.huge
-	bb.Size = UDim2.fromOffset(160, 40)
-	bb.StudsOffset = Vector3.new(0, 3.5, 0)
-	bb.ResetOnSpawn = false
-	bb.Enabled = false
-	bb.Parent = folder
-
-	local label = Instance.new("TextLabel")
-	label.Name = "_matueESP"
-	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.GothamBold
-	label.TextSize = 12
-	label.TextColor3 = Color3.fromRGB(255, 255, 255)
-	label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-	label.TextStrokeTransparency = 0
-	label.TextWrapped = false
-	label.Parent = bb
-
-	entry = {
-		highlight = h,
-		box = box,
-		billboard = bb,
-		label = label
-	}
-	espEntries[plr] = entry
-	return entry
-end
-
-local function updateESPForPlayer(plr, refPos)
-	if plr == player then return end
-
-	local char = plr.Character
-	local anchor = getCharacterAnchor(char)
-
-	if not char or not anchor then
-		local existing = espEntries[plr]
-		if existing then
-			existing.highlight.Adornee = nil
-			existing.highlight.Enabled = false
-			existing.box.Adornee = nil
-			existing.box.Visible = false
-			existing.billboard.Adornee = nil
-			existing.billboard.Enabled = false
+		if not char or not anchor then
+			local existing = espEntries[plr]
+			if existing then
+				existing.highlight.Adornee = nil
+				existing.highlight.Enabled = false
+				existing.box.Adornee = nil
+				existing.box.Visible = false
+				existing.billboard.Adornee = nil
+				existing.billboard.Enabled = false
+			end
+			return
 		end
-		return
-	end
 
-	local entry = getOrCreateESPEntry(plr)
-	if not entry then return end
+		local entry = getOrCreateESPEntry(plr)
+		if not entry then return end
 
-	local invis = isCharacterInvisible(char)
-	local color = invis and ESP_COLOR_INVIS or ESP_COLOR_NORMAL
+		local invis = isCharacterInvisible(char)
+		local color = invis and ESP_COLOR_INVIS or ESP_COLOR_NORMAL
 
-	-- Atualiza Highlight
-	if entry.highlight.Adornee ~= char then
-		entry.highlight.Adornee = char
-	end
-	entry.highlight.FillColor = color
-	entry.highlight.Enabled = not invis
+		if entry.highlight.Adornee ~= char then
+			entry.highlight.Adornee = char
+		end
+		entry.highlight.FillColor = color
+		entry.highlight.Enabled = not invis
 
-	-- Atualiza Caixa 3D (garante visualização total mesmo invisível e sem limite de Highlight)
-	if entry.box.Adornee ~= anchor then
-		entry.box.Adornee = anchor
-	end
-	entry.box.Color3 = color
-	entry.box.Transparency = invis and 0.25 or 0.65
-	entry.box.Visible = true
+		if entry.box.Adornee ~= anchor then
+			entry.box.Adornee = anchor
+		end
+		entry.box.Color3 = color
+		entry.box.Transparency = invis and 0.25 or 0.65
+		entry.box.Visible = true
 
-	-- Atualiza Tag de Distância e Status (qualquer distância)
-	if entry.billboard.Adornee ~= anchor then
-		entry.billboard.Adornee = anchor
-	end
-	entry.billboard.Enabled = true
+		if entry.billboard.Adornee ~= anchor then
+			entry.billboard.Adornee = anchor
+		end
+		entry.billboard.Enabled = true
 
-	local distText = ""
-	if refPos then
-		local dist = math.floor((anchor.Position - refPos).Magnitude)
-		distText = " [" .. tostring(dist) .. "s]"
-	end
+		local distText = ""
+		if refPos then
+			local dist = math.floor((anchor.Position - refPos).Magnitude)
+			distText = " [" .. tostring(dist) .. "s]"
+		end
 
-	local nameText = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
-	if invis then
-		entry.label.Text = "[INVISÍVEL]\n" .. nameText .. distText
-		entry.label.TextColor3 = ESP_COLOR_INVIS
-	else
-		entry.label.Text = nameText .. distText
-		entry.label.TextColor3 = Color3.fromRGB(255, 255, 255)
-	end
-end
-
-local function refreshAllESP()
-	if not State.Toggles.ESP then return end
-
-	local refPos = nil
-	local myChar = player.Character
-	local myAnchor = getCharacterAnchor(myChar)
-	if myAnchor then
-		refPos = myAnchor.Position
-	elseif Workspace.CurrentCamera then
-		refPos = Workspace.CurrentCamera.CFrame.Position
-	end
-
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= player then
-			pcall(updateESPForPlayer, plr, refPos)
+		local nameText = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
+		if invis then
+			entry.label.Text = "[INVISÍVEL]\n" .. nameText .. distText
+			entry.label.TextColor3 = ESP_COLOR_INVIS
+		else
+			entry.label.Text = nameText .. distText
+			entry.label.TextColor3 = Color3.fromRGB(255, 255, 255)
 		end
 	end
-end
 
-LogicActions.ESP = function()
-	clearESPHighlights()
-
-	if not State.Toggles.ESP then
-		return
-	end
-
-	espLastTick = 0
-	refreshAllESP()
-
-	table.insert(espConns, Players.PlayerRemoving:Connect(function(plr)
-		destroyESPEntry(plr)
-	end))
-
-	table.insert(espConns, RunService.Heartbeat:Connect(function()
+	local function refreshAllESP()
 		if not State.Toggles.ESP then return end
-		local now = os.clock()
-		if (now - espLastTick) < 0.1 then return end
-		espLastTick = now
+
+		local refPos = nil
+		local myChar = player.Character
+		local myAnchor = getCharacterAnchor(myChar)
+		if myAnchor then
+			refPos = myAnchor.Position
+		elseif Workspace.CurrentCamera then
+			refPos = Workspace.CurrentCamera.CFrame.Position
+		end
+
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= player then
+				pcall(updateESPForPlayer, plr, refPos)
+			end
+		end
+	end
+
+	LogicActions.ESP = function()
+		clearESPHighlights()
+
+		if not State.Toggles.ESP then
+			return
+		end
+
+		espLastTick = 0
 		refreshAllESP()
-	end))
+
+		table.insert(espConns, Players.PlayerRemoving:Connect(function(plr)
+			destroyESPEntry(plr)
+		end))
+
+		table.insert(espConns, RunService.Heartbeat:Connect(function()
+			if not State.Toggles.ESP then return end
+			local now = os.clock()
+			if (now - espLastTick) < 0.1 then return end
+			espLastTick = now
+			refreshAllESP()
+		end))
+	end
 end
 
 -- ============================================================
 -- [ LÓGICA: ANTI RAGDOLL ]
 -- ============================================================
-local antiRagdollConnection = nil
-local antiRagdollCache = {}
+local startAntiRagdoll
+do
+	local antiRagdollConnection = nil
+	local antiRagdollCache = {}
 
-local function cacheCharacterForRagdoll()
-	local char = player.Character
-	if not char then return false end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local root = char:FindFirstChild("HumanoidRootPart")
-	if not hum or not root then return false end
+	local function cacheCharacterForRagdoll()
+		local char = player.Character
+		if not char then return false end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local root = char:FindFirstChild("HumanoidRootPart")
+		if not hum or not root then return false end
 
-	antiRagdollCache = {
-		character = char,
-		humanoid = hum,
-		root = root
-	}
-	return true
-end
-
-local function isRagdolledNew()
-	local hum = antiRagdollCache.humanoid
-	if not hum then return false end
-
-	local state = hum:GetState()
-	if state == Enum.HumanoidStateType.Physics
-		or state == Enum.HumanoidStateType.Ragdoll
-		or state == Enum.HumanoidStateType.FallingDown then
+		antiRagdollCache = {
+			character = char,
+			humanoid = hum,
+			root = root
+		}
 		return true
 	end
 
-	local endTime = player:GetAttribute("RagdollEndTime")
-	if endTime then
-		local now = Workspace:GetServerTimeNow()
-		if (endTime - now) > 0 then
+	local function isRagdolledNew()
+		local hum = antiRagdollCache.humanoid
+		if not hum then return false end
+
+		local state = hum:GetState()
+		if state == Enum.HumanoidStateType.Physics
+			or state == Enum.HumanoidStateType.Ragdoll
+			or state == Enum.HumanoidStateType.FallingDown then
 			return true
 		end
+
+		local endTime = player:GetAttribute("RagdollEndTime")
+		if endTime then
+			local now = Workspace:GetServerTimeNow()
+			if (endTime - now) > 0 then
+				return true
+			end
+		end
+
+		return false
 	end
 
-	return false
-end
+	local function removeRagdollConstraintsNew()
+		if not antiRagdollCache.character then return end
+		for _, v in ipairs(antiRagdollCache.character:GetDescendants()) do
+			if v:IsA("BallSocketConstraint") or (v:IsA("Attachment") and v.Name:find("RagdollAttachment")) then
+				pcall(function() v:Destroy() end)
+			end
+		end
+	end
 
-local function removeRagdollConstraintsNew()
-	if not antiRagdollCache.character then return end
-	for _, v in ipairs(antiRagdollCache.character:GetDescendants()) do
-		if v:IsA("BallSocketConstraint") or (v:IsA("Attachment") and v.Name:find("RagdollAttachment")) then
-			pcall(function() v:Destroy() end)
+	local function forceExitRagdollNew()
+		local hum = antiRagdollCache.humanoid
+		local root = antiRagdollCache.root
+		if not hum or not root then return end
+
+		pcall(function()
+			player:SetAttribute("RagdollEndTime", Workspace:GetServerTimeNow())
+		end)
+
+		if hum.Health > 0 then
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end
+
+		root.Anchored = false
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, math.rad(root.Orientation.Y), 0)
+
+		if Workspace.CurrentCamera.CameraSubject ~= hum then
+			Workspace.CurrentCamera.CameraSubject = hum
+		end
+
+		pcall(function()
+			local pm = player.PlayerScripts:FindFirstChild("PlayerModule")
+			if pm then
+				require(pm:FindFirstChild("ControlModule")):Enable()
+			end
+		end)
+	end
+
+	startAntiRagdoll = function()
+		if antiRagdollConnection then return end
+		antiRagdollConnection = RunService.RenderStepped:Connect(function()
+			if not State.Toggles.AntiRagdoll then return end
+			if not cacheCharacterForRagdoll() then return end
+
+			if isRagdolledNew() then
+				removeRagdollConstraintsNew()
+				forceExitRagdollNew()
+			end
+
+			if antiRagdollCache.character then
+				for _, obj in ipairs(antiRagdollCache.character:GetDescendants()) do
+					if obj:IsA("Motor6D") and not obj.Enabled then
+						obj.Enabled = true
+					end
+				end
+			end
+		end)
+	end
+
+	local function stopAntiRagdoll()
+		if antiRagdollConnection then
+			antiRagdollConnection:Disconnect()
+			antiRagdollConnection = nil
+		end
+		antiRagdollCache = {}
+	end
+
+	LogicActions.AntiRagdoll = function()
+		if State.Toggles.AntiRagdoll then
+			startAntiRagdoll()
+		else
+			stopAntiRagdoll()
 		end
 	end
 end
 
-local function forceExitRagdollNew()
-	local hum = antiRagdollCache.humanoid
-	local root = antiRagdollCache.root
-	if not hum or not root then return end
+-- ============================================================
+-- [ CORE DO CODE SNIPER (FUNCIONALIDADE COMPLETA) ]
+-- ============================================================
+local SniperCFG = {
+	sources = { "SpyderSammy" },
+	matchDisplayName = false,
+	anySender = false,
+	banner = true,
+	captureChat = true,
+	crossWindow = 3,
+	bannerGrace = 2,
+	bannerRows = { "TopNotification" },
+	bannerLettersOnly = true,
+	bannerMaxWords = 1,
+	bannerLockedWords = 6,
+	bannerBurst = 3,
+	keyArm = "E",
+	keyClear = "Q",
+	submitAfter = 3,
+	silence = 4,
+	partialTimeout = 20,
+	manualTimeout = 0,
+	manualEndOnOk = false,
+	dedupeWindow = 0.25,
+	upper = true,
+	joiner = "",
+	autoRedeem = true,
+	autoSubmit = true,
+	submitDelay = 0.0001,
+	manual = false,
+}
 
-	pcall(function()
-		player:SetAttribute("RagdollEndTime", Workspace:GetServerTimeNow())
-	end)
+local SniperCore = {}
+SniperCore.__index = SniperCore
+SniperCore.DEFAULTS = SniperCFG
 
-	if hum.Health > 0 then
-		hum:ChangeState(Enum.HumanoidStateType.Running)
-	end
-
-	root.Anchored = false
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
-	root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, math.rad(root.Orientation.Y), 0)
-
-	if Workspace.CurrentCamera.CameraSubject ~= hum then
-		Workspace.CurrentCamera.CameraSubject = hum
-	end
-
-	pcall(function()
-		local pm = player.PlayerScripts:FindFirstChild("PlayerModule")
-		if pm then
-			require(pm:FindFirstChild("ControlModule")):Enable()
-		end
-	end)
+local function sniperTrim(s)
+	return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
-local function startAntiRagdoll()
-	if antiRagdollConnection then return end
-	antiRagdollConnection = RunService.RenderStepped:Connect(function()
-		if not State.Toggles.AntiRagdoll then return end
-		if not cacheCharacterForRagdoll() then return end
-
-		if isRagdolledNew() then
-			removeRagdollConstraintsNew()
-			forceExitRagdollNew()
+do
+	local ENTITIES = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", nbsp = " " }
+	local function decodeEntity(e)
+		local v = ENTITIES[e]
+		if v then return v end
+		local num
+		local two = e:sub(1, 2)
+		if two == "#x" or two == "#X" then
+			num = tonumber(e:sub(3), 16)
+		elseif e:sub(1, 1) == "#" then
+			num = tonumber(e:sub(2))
 		end
+		if num then
+			if num > 0 and num < 128 then
+				return string.char(num)
+			end
+			return " "
+		end
+		return nil
+	end
 
-		if antiRagdollCache.character then
-			for _, obj in ipairs(antiRagdollCache.character:GetDescendants()) do
-				if obj:IsA("Motor6D") and not obj.Enabled then
-					obj.Enabled = true
+	function SniperCore.stripTags(text)
+		local s = tostring(text == nil and "" or text)
+		return (s:gsub("</?%a[^<>]*>", ""))
+	end
+
+	function SniperCore.clampN(n)
+		if type(n) == "string" then
+			if n:lower() == "inf" then
+				return math.huge
+			end
+			n = tonumber(n)
+		end
+		if type(n) ~= "number" or n ~= n then
+			return 3
+		end
+		if n == math.huge then
+			return math.huge
+		end
+		n = math.floor(n)
+		if n < 1 then
+			return 1
+		elseif n > 5 then
+			return 5
+		end
+		return n
+	end
+
+	function SniperCore.normalizeName(s)
+		if type(s) ~= "string" then
+			return ""
+		end
+		s = s:gsub("[@:]", "")
+		return sniperTrim(s)
+	end
+
+	function SniperCore.matchName(s, list)
+		local n = SniperCore.normalizeName(s):lower()
+		if n == "" or type(list) ~= "table" then
+			return false
+		end
+		for _, entry in ipairs(list) do
+			if SniperCore.normalizeName(entry):lower() == n then
+				return true, entry
+			end
+		end
+		return false
+	end
+
+	function SniperCore.stripSender(text, list)
+		local plain = sniperTrim(SniperCore.stripTags(text))
+		if type(list) ~= "table" then
+			return plain, false
+		end
+		local lower = plain:lower()
+		local start = (lower:sub(1, 1) == "@") and 2 or 1
+		for _, entry in ipairs(list) do
+			local name = SniperCore.normalizeName(entry):lower()
+			if name ~= "" and lower:sub(start, start + #name - 1) == name then
+				local rest = plain:sub(start + #name):match("^%s*:%s*(.*)$")
+				if rest then
+					return rest, true
 				end
 			end
 		end
+		return plain, false
+	end
+
+	function SniperCore.words(text, cfg)
+		cfg = cfg or SniperCFG
+		local plain = SniperCore.stripTags(text):gsub("&(#?%w+);", decodeEntity)
+		local out, censored = {}, false
+		for token in plain:gmatch("%S+") do
+			if token:find("#", 1, true) and not token:find("%w") then
+				censored = true
+			else
+				for w in token:gmatch("[A-Za-z0-9]+") do
+					if cfg.upper then
+						w = w:upper()
+					end
+					out[#out + 1] = w
+				end
+			end
+		end
+		return out, censored
+	end
+
+	function SniperCore.new(cfg)
+		local c = {}
+		for k, v in pairs(SniperCFG) do
+			c[k] = v
+		end
+		if type(cfg) == "table" then
+			for k, v in pairs(cfg) do
+				c[k] = v
+			end
+		end
+		local srcs = {}
+		if type(c.sources) == "table" then
+			for i, s in ipairs(c.sources) do
+				srcs[i] = s
+			end
+		end
+		c.sources = srcs
+		c.submitAfter = SniperCore.clampN(c.submitAfter)
+		if c.submitAfter == math.huge then
+			c.manual = true
+		end
+		if c.manual then
+			c.manual, c.submitAfter = true, math.huge
+		end
+		local self = setmetatable({ cfg = c, finiteN = 3 }, SniperCore)
+		self:reset()
+		return self
+	end
+
+	function SniperCore:getCode()
+		return table.concat(self.words, self.cfg.joiner or "")
+	end
+
+	function SniperCore:_clear()
+		self.words = {}
+		self.locked = false
+		self.owner = nil
+		self.censored = false
+	end
+
+	function SniperCore:reset()
+		self:_clear()
+		self.lastMsgAt = nil
+		self.seen = {}
+		self.recent = {}
+	end
+
+	function SniperCore:_takeRecent(src, w, t)
+		local win = self.cfg.crossWindow or 3
+		for ch, list in pairs(self.recent) do
+			if ch ~= src then
+				local i = 1
+				while i <= #list do
+					local e = list[i]
+					if t - e.t >= win then
+						table.remove(list, i)
+					elseif e.w == w then
+						table.remove(list, i)
+						return true
+					else
+						i = i + 1
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	function SniperCore:_noteRecent(src, ws, t)
+		local list = self.recent[src]
+		if not list then
+			list = {}
+			self.recent[src] = list
+		end
+		for _, w in ipairs(ws) do
+			list[#list + 1] = { w = w, t = t }
+		end
+		while #list > 40 do
+			table.remove(list, 1)
+		end
+	end
+
+	local function silenceLimit(cfg)
+		if cfg.manual then
+			local m = cfg.manualTimeout or 0
+			return m > 0 and m or math.huge
+		end
+		return cfg.partialTimeout
+	end
+
+	function SniperCore:isOpen(t)
+		return #self.words > 0
+			and not self.locked
+			and self.lastMsgAt ~= nil
+			and (t - self.lastMsgAt) < silenceLimit(self.cfg)
+	end
+
+	function SniperCore:setSubmitAfter(n)
+		local v = SniperCore.clampN(n)
+		if v == math.huge then
+			self:setManual(true)
+			return v
+		end
+		if self.cfg.manual then
+			self.cfg.manual = false
+			self.cfg.submitAfter = v
+			self.locked = false
+			return v
+		end
+		if v ~= self.cfg.submitAfter then
+			self.cfg.submitAfter = v
+			self:reset()
+		end
+		return v
+	end
+
+	function SniperCore:endRound()
+		self:_clear()
+		self.lastMsgAt = nil
+	end
+
+	function SniperCore:setManual(on)
+		on = on and true or false
+		if on == (self.cfg.manual and true or false) then
+			return
+		end
+		self.cfg.manual = on
+		if on then
+			self.finiteN = self.cfg.submitAfter
+			self.cfg.submitAfter = math.huge
+		else
+			self.cfg.submitAfter = self.finiteN or 3
+		end
+		self.locked = false
+	end
+
+	function SniperCore:setAutoSubmit(on)
+		self.cfg.autoSubmit = on and true or false
+		if not self.cfg.autoSubmit then
+			self.locked = false
+		end
+	end
+
+	function SniperCore:_res(event, submit)
+		return {
+			event = event,
+			box = self:getCode(),
+			submit = submit,
+			count = #self.words,
+			n = self.cfg.submitAfter,
+			manual = self.cfg.manual and true or false,
+			owner = self.owner,
+			locked = self.locked,
+			censored = self.censored,
+		}
+	end
+
+	function SniperCore:feed(text, t, src)
+		local cfg = self.cfg
+		src = src or "chat"
+		t = tonumber(t) or 0
+		text = tostring(text == nil and "" or text)
+		local seen = self.seen[src]
+		if seen and seen.text == text and (t - seen.t) < cfg.dedupeWindow then
+			seen.t = t
+			return self:_res("dup")
+		end
+		self.seen[src] = { text = text, t = t }
+		if self.locked then
+			if cfg.autoSubmit and (t - self.lastMsgAt) < cfg.silence then
+				self.lastMsgAt = t
+				return self:_res("locked")
+			end
+			self:_clear()
+		end
+		if (#self.words > 0 or self.censored) and self.lastMsgAt and (t - self.lastMsgAt) >= silenceLimit(cfg) then
+			self:_clear()
+		end
+		local body = SniperCore.stripSender(text, cfg.sources)
+		local ws, censored = SniperCore.words(body, cfg)
+		if #ws == 0 and not censored then
+			return self:_res("empty")
+		end
+		do
+			local fresh = {}
+			for _, w in ipairs(ws) do
+				if not self:_takeRecent(src, w, t) then
+					fresh[#fresh + 1] = w
+				end
+			end
+			if #ws > 0 and #fresh == 0 then
+				return self:_res("dup")
+			end
+			ws = fresh
+			self:_noteRecent(src, ws, t)
+		end
+		local manual = cfg.manual and true or false
+		local n = cfg.submitAfter
+		if #self.words >= n then
+			self:_clear()
+		end
+		self.owner = src
+		self.lastMsgAt = t
+		if censored then
+			self.censored = true
+		end
+		for _, w in ipairs(ws) do
+			if #self.words >= n then
+				break
+			end
+			self.words[#self.words + 1] = w
+		end
+		if #ws == 0 then
+			return self:_res("censored")
+		end
+		if cfg.autoSubmit and (manual or #self.words >= n) then
+			if not manual then
+				self.locked = true
+			end
+			return self:_res("submit", self:getCode())
+		end
+		return self:_res("word")
+	end
+end
+
+-- ============================================================
+-- [ CONSTRUÇÃO DA INTERFACE PREMIUM COM ABAS ]
+-- ============================================================
+local uiParent
+do
+	local okHui, hui = pcall(function()
+		return type(gethui) == "function" and gethui() or nil
 	end)
+	uiParent = (okHui and hui) or CoreGui:FindFirstChild("RobloxGui") or CoreGui or player:WaitForChild("PlayerGui")
 end
 
-local function stopAntiRagdoll()
-	if antiRagdollConnection then
-		antiRagdollConnection:Disconnect()
-		antiRagdollConnection = nil
-	end
-	antiRagdollCache = {}
-end
-
-LogicActions.AntiRagdoll = function()
-	if State.Toggles.AntiRagdoll then
-		startAntiRagdoll()
-	else
-		stopAntiRagdoll()
-	end
-end
-
--- ============================================================
--- [ CONSTRUÇÃO DA INTERFACE PREMIUM ]
--- ============================================================
-local uiParent = CoreGui:FindFirstChild("RobloxGui") or player:WaitForChild("PlayerGui")
 if uiParent:FindFirstChild("MatueMiniHub") then
 	uiParent.MatueMiniHub:Destroy()
 end
 
+local HUB_W = 285
+local HUB_H = 385
+
 screenGui = Instance.new("ScreenGui")
 screenGui.Name = "MatueMiniHub"
 screenGui.ResetOnSpawn = false
+screenGui.DisplayOrder = 1000
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = uiParent
 
-local mainFrame = Instance.new("Frame", screenGui)
-mainFrame.Size = UDim2.new(0, 260, 0, 310)
-mainFrame.Position = UDim2.new(0.5, -130, 0.5, -155)
+mainFrame = Instance.new("Frame", screenGui)
+mainFrame.Size = UDim2.new(0, HUB_W, 0, HUB_H)
+mainFrame.Position = UDim2.new(0.5, -math.floor(HUB_W / 2), 0.5, -math.floor(HUB_H / 2))
 mainFrame.BackgroundColor3 = Theme.Background
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
@@ -922,21 +1323,22 @@ local mainStroke = Instance.new("UIStroke", mainFrame)
 mainStroke.Color = Theme.Border
 mainStroke.Thickness = 1.5
 
+-- Barra superior
 local topBar = Instance.new("Frame", mainFrame)
-topBar.Size = UDim2.new(1, 0, 0, 45)
+topBar.Size = UDim2.new(1, 0, 0, 44)
 topBar.BackgroundTransparency = 1
+topBar.Active = true
 
 local titleLabel = Instance.new("TextLabel", topBar)
-titleLabel.Size = UDim2.new(1, 0, 1, 0)
+titleLabel.Size = UDim2.new(1, -80, 1, 0)
 titleLabel.Position = UDim2.new(0, 15, 0, 0)
 titleLabel.BackgroundTransparency = 1
 titleLabel.Font = Enum.Font.GothamBlack
-titleLabel.TextSize = 16
+titleLabel.TextSize = 15
 titleLabel.TextColor3 = Theme.Primary
 titleLabel.Text = "MATUE MINI"
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- Botões de Minimizar e Fechar
 local isMinimized = false
 local minBtn = Instance.new("TextButton", topBar)
 minBtn.Size = UDim2.new(0, 26, 0, 26)
@@ -946,6 +1348,7 @@ minBtn.TextColor3 = Theme.Text
 minBtn.Font = Enum.Font.GothamBold
 minBtn.TextSize = 14
 minBtn.Text = "-"
+minBtn.AutoButtonColor = false
 Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
 Instance.new("UIStroke", minBtn).Color = Theme.Border
 
@@ -957,86 +1360,195 @@ closeBtn.TextColor3 = Theme.Danger
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.TextSize = 14
 closeBtn.Text = "X"
+closeBtn.AutoButtonColor = false
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
 Instance.new("UIStroke", closeBtn).Color = Theme.Border
 
-local divider = Instance.new("Frame", mainFrame)
-divider.Size = UDim2.new(1, 0, 0, 1)
-divider.Position = UDim2.new(0, 0, 0, 45)
-divider.BackgroundColor3 = Theme.Border
-divider.BorderSizePixel = 0
+local dividerTop = Instance.new("Frame", mainFrame)
+dividerTop.Size = UDim2.new(1, 0, 0, 1)
+dividerTop.Position = UDim2.new(0, 0, 0, 44)
+dividerTop.BackgroundColor3 = Theme.Border
+dividerTop.BorderSizePixel = 0
 
-local contentArea = Instance.new("ScrollingFrame", mainFrame)
-contentArea.Size = UDim2.new(1, 0, 1, -46)
-contentArea.Position = UDim2.new(0, 0, 0, 46)
-contentArea.BackgroundTransparency = 1
-contentArea.ScrollBarThickness = 3
-contentArea.ScrollBarImageColor3 = Theme.Primary
-contentArea.BorderSizePixel = 0
+-- Barra de Abas (Matue Mini | Matue Sniper)
+local tabBar = Instance.new("Frame", mainFrame)
+tabBar.Size = UDim2.new(1, -24, 0, 32)
+tabBar.Position = UDim2.new(0, 12, 0, 52)
+tabBar.BackgroundColor3 = Theme.Surface
+tabBar.BorderSizePixel = 0
+Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
 
-local sLayout = Instance.new("UIListLayout", contentArea)
-sLayout.Padding = UDim.new(0, 8)
-sLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-sLayout.SortOrder = Enum.SortOrder.LayoutOrder
+local tabBarStroke = Instance.new("UIStroke", tabBar)
+tabBarStroke.Color = Theme.Border
+tabBarStroke.Thickness = 1
 
-sLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	contentArea.CanvasSize = UDim2.new(0, 0, 0, sLayout.AbsoluteContentSize.Y + 20)
-end)
+local tabPad = Instance.new("UIPadding", tabBar)
+tabPad.PaddingTop = UDim.new(0, 3)
+tabPad.PaddingBottom = UDim.new(0, 3)
+tabPad.PaddingLeft = UDim.new(0, 3)
+tabPad.PaddingRight = UDim.new(0, 3)
 
-local sPad = Instance.new("UIPadding", contentArea)
-sPad.PaddingTop = UDim.new(0, 10)
-sPad.PaddingBottom = UDim.new(0, 10)
+local tabLayout = Instance.new("UIListLayout", tabBar)
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local dividerTabs = Instance.new("Frame", mainFrame)
+dividerTabs.Size = UDim2.new(1, 0, 0, 1)
+dividerTabs.Position = UDim2.new(0, 0, 0, 91)
+dividerTabs.BackgroundColor3 = Theme.Border
+dividerTabs.BorderSizePixel = 0
+
+local function CreatePage()
+	local page = Instance.new("ScrollingFrame", mainFrame)
+	page.Size = UDim2.new(1, 0, 1, -92)
+	page.Position = UDim2.new(0, 0, 0, 92)
+	page.BackgroundTransparency = 1
+	page.ScrollBarThickness = 3
+	page.ScrollBarImageColor3 = Theme.Primary
+	page.BorderSizePixel = 0
+	page.Visible = false
+
+	local layout = Instance.new("UIListLayout", page)
+	layout.Padding = UDim.new(0, 8)
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		page.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 20)
+	end)
+
+	local pad = Instance.new("UIPadding", page)
+	pad.PaddingTop = UDim.new(0, 10)
+	pad.PaddingBottom = UDim.new(0, 10)
+
+	return page
+end
+
+local miniPage = CreatePage()
+local sniperPage = CreatePage()
+
+local activeTab = nil
+local tabButtons = {}
+
+local function CreateTabButton(labelText, targetPage, order)
+	local btn = Instance.new("TextButton", tabBar)
+	btn.Size = UDim2.new(0.5, -2, 1, 0)
+	btn.BackgroundColor3 = Theme.Surface
+	btn.BackgroundTransparency = 1
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.TextColor3 = Theme.TextMuted
+	btn.Text = labelText
+	btn.AutoButtonColor = false
+	btn.LayoutOrder = order
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+	local stroke = Instance.new("UIStroke", btn)
+	stroke.Color = Theme.Primary
+	stroke.Thickness = 1
+	stroke.Transparency = 1
+
+	local entry = { button = btn, stroke = stroke, page = targetPage, title = labelText }
+	table.insert(tabButtons, entry)
+
+	btn.Activated:Connect(function()
+		if activeTab == entry then return end
+		activeTab = entry
+		for _, item in ipairs(tabButtons) do
+			local isSel = (item == entry)
+			item.page.Visible = isSel
+			TweenService:Create(item.button, Anim.Fast, {
+				BackgroundColor3 = isSel and Theme.PrimaryDark or Theme.Surface,
+				BackgroundTransparency = isSel and 0 or 1,
+				TextColor3 = isSel and Theme.Text or Theme.TextMuted
+			}):Play()
+			TweenService:Create(item.stroke, Anim.Fast, {
+				Transparency = isSel and 0 or 1
+			}):Play()
+		end
+		titleLabel.Text = string.upper(entry.title)
+	end)
+
+	return entry
+end
+
+local miniTab = CreateTabButton("Matue Mini", miniPage, 1)
+CreateTabButton("Matue Sniper", sniperPage, 2)
+
+-- Seleciona a aba inicial (Matue Mini)
+activeTab = miniTab
+miniPage.Visible = true
+miniTab.button.BackgroundColor3 = Theme.PrimaryDark
+miniTab.button.BackgroundTransparency = 0
+miniTab.button.TextColor3 = Theme.Text
+miniTab.stroke.Transparency = 0
 
 -- Sistema de Arrastar (Drag)
-local dragToggle, dragStart, startPos
-topBar.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragToggle = true
-		dragStart = input.Position
-		startPos = mainFrame.Position
-		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then
-				dragToggle = false
-			end
-		end)
-	end
-end)
+do
+	local dragToggle, dragStart, startPos
+	topBar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragToggle = true
+			dragStart = input.Position
+			startPos = mainFrame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragToggle = false
+				end
+			end)
+		end
+	end)
 
-table.insert(GlobalConnections, UserInputService.InputChanged:Connect(function(input)
-	if dragToggle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-		local delta = input.Position - dragStart
-		mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-	end
-end))
+	table.insert(GlobalConnections, UserInputService.InputChanged:Connect(function(input)
+		if dragToggle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end))
+end
 
--- Funcionalidade Minimizar
+-- Minimizar
 minBtn.Activated:Connect(function()
 	isMinimized = not isMinimized
 	if isMinimized then
-		TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, 260, 0, 45)}):Play()
+		TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, HUB_W, 0, 44)}):Play()
 	else
-		TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, 260, 0, 310)}):Play()
+		TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, HUB_W, 0, HUB_H)}):Play()
 	end
 end)
 
--- Funcionalidade Fechar (Limpa Tudo e Destrói)
-closeBtn.Activated:Connect(function()
+-- Encerramento completo (Mini + Sniper)
+local function shutdownAll()
 	for key, _ in pairs(State.Toggles) do
 		State.Toggles[key] = false
 		if LogicActions[key] then
-			LogicActions[key]()
+			pcall(LogicActions[key])
 		end
+	end
+	if sniperShutdown then
+		pcall(sniperShutdown)
+		sniperShutdown = nil
 	end
 	for _, conn in ipairs(GlobalConnections) do
 		if conn and conn.Connected then
 			conn:Disconnect()
 		end
 	end
-	clearESPHighlights()
-	if screenGui then
-		screenGui:Destroy()
+	GlobalConnections = {}
+	if clearESPHighlights then
+		pcall(clearESPHighlights)
 	end
-end)
+	if screenGui then
+		local g = screenGui
+		screenGui = nil
+		pcall(function() g:Destroy() end)
+	end
+	ENV.MATUE_HUB_SHUTDOWN = nil
+end
+
+ENV.MATUE_HUB_SHUTDOWN = shutdownAll
+closeBtn.Activated:Connect(shutdownAll)
 
 local function hoverEffect(btn, hoverColor, defaultColor)
 	btn.MouseEnter:Connect(function()
@@ -1048,16 +1560,19 @@ local function hoverEffect(btn, hoverColor, defaultColor)
 end
 
 hoverEffect(minBtn, Theme.SurfaceHover, Theme.Surface)
-hoverEffect(closeBtn, Theme.Border, Theme.Surface)
+hoverEffect(closeBtn, Theme.DangerDark, Theme.Surface)
 
 -- ============================================================
--- [ COMPONENTES DA UI ]
+-- [ COMPONENTES REUTILIZÁVEIS DA UI ]
 -- ============================================================
-local function CreateToggle(titleText, stateKey)
-	local frame = Instance.new("Frame", contentArea)
-	frame.Size = UDim2.new(1, -30, 0, 48)
+local function CreateStyledToggle(parent, titleText, initialState, layoutOrder, onChange)
+	local frame = Instance.new("Frame", parent)
+	frame.Size = UDim2.new(1, -24, 0, 46)
 	frame.BackgroundColor3 = Theme.Surface
 	frame.BorderSizePixel = 0
+	if layoutOrder then
+		frame.LayoutOrder = layoutOrder
+	end
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 
 	local fStroke = Instance.new("UIStroke", frame)
@@ -1065,8 +1580,8 @@ local function CreateToggle(titleText, stateKey)
 	fStroke.Thickness = 1
 
 	local title = Instance.new("TextLabel", frame)
-	title.Size = UDim2.new(0.6, 0, 1, 0)
-	title.Position = UDim2.new(0, 15, 0, 0)
+	title.Size = UDim2.new(0.65, 0, 1, 0)
+	title.Position = UDim2.new(0, 14, 0, 0)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamMedium
 	title.TextSize = 13
@@ -1077,7 +1592,7 @@ local function CreateToggle(titleText, stateKey)
 	local pill = Instance.new("Frame", frame)
 	pill.Size = UDim2.new(0, 42, 0, 22)
 	pill.AnchorPoint = Vector2.new(1, 0.5)
-	pill.Position = UDim2.new(1, -15, 0.5, 0)
+	pill.Position = UDim2.new(1, -14, 0.5, 0)
 	pill.BackgroundColor3 = Theme.Background
 	Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
 
@@ -1093,7 +1608,17 @@ local function CreateToggle(titleText, stateKey)
 	overlay.BackgroundTransparency = 1
 	overlay.Text = ""
 
-	local function VisualUpdate(isActive)
+	local current = initialState and true or false
+
+	local function VisualUpdate(isActive, instant)
+		if instant then
+			pill.BackgroundColor3 = isActive and Theme.Primary or Theme.Background
+			dot.Position = isActive and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+			dot.BackgroundColor3 = isActive and Theme.Background or Theme.TextMuted
+			fStroke.Color = isActive and Theme.Primary or Theme.Border
+			title.TextColor3 = isActive and Theme.Primary or Theme.Text
+			return
+		end
 		if isActive then
 			TweenService:Create(pill, Anim.Smooth, {BackgroundColor3 = Theme.Primary}):Play()
 			TweenService:Create(dot, Anim.Bounce, {Position = UDim2.new(1, -19, 0.5, 0), BackgroundColor3 = Theme.Background}):Play()
@@ -1107,22 +1632,40 @@ local function CreateToggle(titleText, stateKey)
 		end
 	end
 
-	if not VisualUpdaters[stateKey] then
-		VisualUpdaters[stateKey] = {}
+	VisualUpdate(current, true)
+
+	local handle = {}
+	function handle.get()
+		return current
 	end
-	table.insert(VisualUpdaters[stateKey], VisualUpdate)
+	function handle.set(v)
+		v = v and true or false
+		if v ~= current then
+			current = v
+			VisualUpdate(current, false)
+			if onChange then
+				onChange(current)
+			end
+		end
+	end
+	function handle.show(v)
+		v = v and true or false
+		if v ~= current then
+			current = v
+			VisualUpdate(current, false)
+		end
+	end
 
 	overlay.Activated:Connect(function()
-		State.Toggles[stateKey] = not State.Toggles[stateKey]
-		VisualUpdate(State.Toggles[stateKey])
-		if LogicActions[stateKey] then
-			LogicActions[stateKey]()
-		end
-
-		local t = TweenService:Create(frame, Anim.Fast, {Size = UDim2.new(1, -34, 0, 46)})
-		t:Play()
-		t.Completed:Wait()
-		TweenService:Create(frame, Anim.Bounce, {Size = UDim2.new(1, -30, 0, 48)}):Play()
+		handle.set(not current)
+		task.spawn(function()
+			local t = TweenService:Create(frame, Anim.Fast, {Size = UDim2.new(1, -28, 0, 44)})
+			t:Play()
+			t.Completed:Wait()
+			if frame and frame.Parent then
+				TweenService:Create(frame, Anim.Bounce, {Size = UDim2.new(1, -24, 0, 46)}):Play()
+			end
+		end)
 	end)
 
 	overlay.MouseEnter:Connect(function()
@@ -1131,13 +1674,30 @@ local function CreateToggle(titleText, stateKey)
 	overlay.MouseLeave:Connect(function()
 		TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.Surface}):Play()
 	end)
+
+	return handle, VisualUpdate
 end
 
-local function CreateInput(titleText, valueKey)
-	local frame = Instance.new("Frame", contentArea)
-	frame.Size = UDim2.new(1, -30, 0, 42)
+local function CreateMiniToggle(titleText, stateKey, order)
+	local _, visualUpdate = CreateStyledToggle(miniPage, titleText, State.Toggles[stateKey], order, function(isActive)
+		State.Toggles[stateKey] = isActive
+		if LogicActions[stateKey] then
+			LogicActions[stateKey]()
+		end
+	end)
+
+	if not VisualUpdaters[stateKey] then
+		VisualUpdaters[stateKey] = {}
+	end
+	table.insert(VisualUpdaters[stateKey], visualUpdate)
+end
+
+local function CreateMiniInput(titleText, valueKey, order)
+	local frame = Instance.new("Frame", miniPage)
+	frame.Size = UDim2.new(1, -24, 0, 42)
 	frame.BackgroundColor3 = Theme.Surface
 	frame.BorderSizePixel = 0
+	frame.LayoutOrder = order
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 
 	local fStroke = Instance.new("UIStroke", frame)
@@ -1145,7 +1705,7 @@ local function CreateInput(titleText, valueKey)
 
 	local title = Instance.new("TextLabel", frame)
 	title.Size = UDim2.new(0.6, 0, 1, 0)
-	title.Position = UDim2.new(0, 15, 0, 0)
+	title.Position = UDim2.new(0, 14, 0, 0)
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamMedium
 	title.TextSize = 13
@@ -1154,9 +1714,9 @@ local function CreateInput(titleText, valueKey)
 	title.TextXAlignment = Enum.TextXAlignment.Left
 
 	local input = Instance.new("TextBox", frame)
-	input.Size = UDim2.new(0, 60, 0, 24)
+	input.Size = UDim2.new(0, 62, 0, 24)
 	input.AnchorPoint = Vector2.new(1, 0.5)
-	input.Position = UDim2.new(1, -10, 0.5, 0)
+	input.Position = UDim2.new(1, -12, 0.5, 0)
 	input.BackgroundColor3 = Theme.Background
 	input.BorderSizePixel = 0
 	input.Font = Enum.Font.GothamBold
@@ -1164,7 +1724,7 @@ local function CreateInput(titleText, valueKey)
 	input.TextColor3 = Theme.Primary
 	input.Text = tostring(State.Values[valueKey])
 	input.ClearTextOnFocus = false
-	Instance.new("UICorner", input).CornerRadius = UDim.new(0, 4)
+	Instance.new("UICorner", input).CornerRadius = UDim.new(0, 5)
 
 	local inputStroke = Instance.new("UIStroke", input)
 	inputStroke.Color = Theme.Border
@@ -1183,14 +1743,14 @@ local function CreateInput(titleText, valueKey)
 end
 
 -- ============================================================
--- [ INICIANDO TUDO E REGISTRANDO EVENTOS RECORRENTES ]
+-- [ ABA 1: MATUE MINI ]
 -- ============================================================
-CreateToggle("Insta Prompt", "InstaPrompt")
-CreateToggle("Auto Interact", "AutoInteract")
-CreateInput("Prompt Range", "PromptRange")
-CreateToggle("Anti Ragdoll", "AntiRagdoll")
-CreateToggle("ESP Player", "ESP")
-CreateToggle("Anti-Lag (Massinha)", "AntiLag")
+CreateMiniToggle("Insta Prompt", "InstaPrompt", 1)
+CreateMiniToggle("Auto Interact", "AutoInteract", 2)
+CreateMiniInput("Prompt Range", "PromptRange", 3)
+CreateMiniToggle("Anti Ragdoll", "AntiRagdoll", 4)
+CreateMiniToggle("ESP Player", "ESP", 5)
+CreateMiniToggle("Anti-Lag (Massinha)", "AntiLag", 6)
 
 table.insert(GlobalConnections, player.CharacterAdded:Connect(function()
 	task.delay(0.7, function()
@@ -1202,3 +1762,1471 @@ table.insert(GlobalConnections, player.CharacterAdded:Connect(function()
 		end
 	end)
 end))
+
+-- ============================================================
+-- [ ABA 2: MATUE SNIPER (LÓGICA COMPLETA + VISUAL ROXO) ]
+-- ============================================================
+local function initMatueSniper(parentPage)
+	local core = SniperCore.new(SniperCFG)
+	local cfg = core.cfg
+	local alive = true
+	local conns = {}
+	local handle
+
+	local function track(c)
+		conns[#conns + 1] = c
+		return c
+	end
+
+	local function disconnect(c)
+		if c then
+			pcall(function()
+				c:Disconnect()
+			end)
+		end
+	end
+
+	local PlayerGui = player:WaitForChild("PlayerGui")
+	local uiStatus, uiCode, uiPickBox, uiPickBtn, uiPickBoxStroke, uiPickBtnStroke, uiN
+
+	local function inOurGui(inst)
+		return screenGui ~= nil and inst:IsDescendantOf(screenGui)
+	end
+
+	local function lowerHas(s, keys)
+		s = tostring(s):lower()
+		for _, k in ipairs(keys) do
+			if s:find(k, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function alivePlayerGui(inst)
+		return inst ~= nil and inst.Parent ~= nil and inst:IsDescendantOf(PlayerGui)
+	end
+
+	local function isVisible(gui)
+		local cur, reached = gui, false
+		while cur do
+			if cur:IsA("GuiObject") then
+				if not cur.Visible then
+					return false
+				end
+			elseif cur:IsA("LayerCollector") then
+				if not cur.Enabled then
+					return false
+				end
+				reached = true
+				break
+			else
+				break
+			end
+			cur = cur.Parent
+		end
+		if not reached then
+			return false
+		end
+		local s = gui.AbsoluteSize
+		return s.X > 0 and s.Y > 0
+	end
+
+	local function center(g)
+		return g.AbsolutePosition + g.AbsoluteSize / 2
+	end
+
+	local statusText, codeText = "", ""
+	local stats = { chatSeen = 0, chatSrc = 0, feedSeen = 0, feedSrc = 0, outside = 0 }
+	local diagNote, pathName = "", "?"
+	local lastIn = ""
+	local lockNote = ""
+	local uiProbe
+
+	local function refreshStatus()
+		if not uiStatus then return end
+		local probe = uiProbe and uiProbe() or ""
+		if lockNote ~= "" then
+			probe = probe .. " · fila " .. lockNote
+		end
+		if lastIn ~= "" then
+			probe = probe .. " · ult " .. lastIn
+		end
+		local chatPart = cfg.captureChat and string.format("chat %d/%d", stats.chatSrc, stats.chatSeen) or "chat off"
+		local text = string.format(
+			"%s\n%s · %s · feed %d/%d%s\n%s",
+			statusText, pathName, chatPart, stats.feedSrc, stats.feedSeen,
+			stats.outside > 0 and (" · fora " .. stats.outside) or "", probe
+		)
+		if diagNote ~= "" then
+			text = text .. "\n" .. diagNote
+		end
+		if uiStatus.Text ~= text then
+			uiStatus.Text = text
+		end
+	end
+
+	local function setStatus(s)
+		statusText = s
+		refreshStatus()
+	end
+
+	local function setCodeText(s)
+		s = s or ""
+		if s == codeText and uiCode and uiCode.Text ~= "" then
+			return
+		end
+		codeText = s
+		if uiCode then
+			uiCode.Text = "BUFFER: " .. ((s == "") and "-" or s)
+		end
+	end
+
+	local BOX_KEYS = { "code", "código", "codigo" }
+	local BTN_KEYS = { "redeem", "submit", "claim", "resgatar", "enviar" }
+	local pickedBox, pickedButton
+	local cachedBox, cachedButton, buttonFor
+	local buttonScanAt, lastBoxScan = 0, 0
+	local boxCands = setmetatable({}, { __mode = "k" })
+	local guardConn
+	local restoring, submitting = false, false
+	local lastSubmitted, lastSubmitAt = "", -math.huge
+
+	local function guardActive()
+		return cfg.autoRedeem and not cfg.manual and not submitting and core:isOpen(os.clock())
+	end
+
+	local function attachGuard(box)
+		disconnect(guardConn)
+		guardConn = nil
+		if not box then return end
+		guardConn = box:GetPropertyChangedSignal("Text"):Connect(function()
+			if restoring or not alive then return end
+			local want
+			if guardActive() then
+				want = core:getCode()
+			end
+			if want and box.Text ~= want then
+				restoring = true
+				pcall(function()
+					box.Text = want
+				end)
+				restoring = false
+			end
+		end)
+	end
+
+	local function setCachedBox(box)
+		if box == cachedBox then return end
+		cachedBox = box
+		cachedButton, buttonFor = nil, nil
+		attachGuard(box)
+	end
+
+	local function noteBox(tb)
+		if inOurGui(tb) then return end
+		local p = tb.Parent
+		if lowerHas(tb.PlaceholderText, BOX_KEYS) or lowerHas(tb.Name, BOX_KEYS) or (p ~= nil and lowerHas(p.Name, BOX_KEYS)) then
+			boxCands[tb] = true
+		end
+	end
+
+	local function scanBoxes()
+		lastBoxScan = os.clock()
+		for _, d in ipairs(PlayerGui:GetDescendants()) do
+			if d.ClassName == "TextBox" then
+				noteBox(d)
+			end
+		end
+	end
+
+	local function pickBestBox()
+		local best, bestVis = nil, false
+		if cachedBox and alivePlayerGui(cachedBox) then
+			best, bestVis = cachedBox, isVisible(cachedBox)
+			if bestVis then
+				return best
+			end
+		end
+		for tb in pairs(boxCands) do
+			if tb ~= best and alivePlayerGui(tb) and not inOurGui(tb) then
+				local vis = isVisible(tb)
+				if not best or (vis and not bestVis) then
+					best, bestVis = tb, vis
+					if vis then
+						break
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	local function getBox()
+		if pickedBox then
+			if alivePlayerGui(pickedBox) then
+				setCachedBox(pickedBox)
+				return pickedBox
+			end
+			pickedBox = nil
+		end
+		local best = pickBestBox()
+		if not best and os.clock() - lastBoxScan > 2 then
+			scanBoxes()
+			best = pickBestBox()
+		end
+		setCachedBox(best)
+		return best
+	end
+
+	local function textInside(o, depth)
+		for _, ch in ipairs(o:GetChildren()) do
+			local cn = ch.ClassName
+			if (cn == "TextLabel" or cn == "TextButton") and lowerHas(ch.Text, BTN_KEYS) then
+				return true
+			end
+			if depth > 1 and textInside(ch, depth - 1) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function findButton(box)
+		local best, bestVis, bestDist, bestLevel
+		local seen = {}
+		local anc, level = box.Parent, 1
+		while anc and level <= 5 do
+			for _, d in ipairs(anc:GetDescendants()) do
+				if not seen[d] and d:IsA("GuiButton") and not inOurGui(d) then
+					seen[d] = true
+					if
+						lowerHas(d.Name, BTN_KEYS)
+						or (d:IsA("TextButton") and lowerHas(d.Text, BTN_KEYS))
+						or textInside(d, 2)
+					then
+						local vis = isVisible(d)
+						local dist = (center(d) - center(box)).Magnitude
+						local better = false
+						if not best then
+							better = true
+						elseif vis ~= bestVis then
+							better = vis
+						elseif dist < bestDist - 0.5 then
+							better = true
+						elseif math.abs(dist - bestDist) <= 0.5 and level < bestLevel then
+							better = true
+						end
+						if better then
+							best, bestVis, bestDist, bestLevel = d, vis, dist, level
+						end
+					end
+				end
+			end
+			if anc:IsA("LayerCollector") then
+				break
+			end
+			anc = anc.Parent
+			level = level + 1
+		end
+		return best
+	end
+
+	local function getButton(box, force)
+		if pickedButton then
+			if alivePlayerGui(pickedButton) then
+				return pickedButton
+			end
+			pickedButton = nil
+		end
+		if cachedButton and buttonFor == box and alivePlayerGui(cachedButton) then
+			return cachedButton
+		end
+		if not force and buttonFor == box and not cachedButton and os.clock() - buttonScanAt < 2 then
+			return nil
+		end
+		buttonFor = box
+		buttonScanAt = os.clock()
+		cachedButton = findButton(box)
+		return cachedButton
+	end
+
+	uiProbe = function()
+		local box = getBox()
+		local btn = pickedButton or (box and getButton(box, false)) or nil
+		return string.format("caixa %s · botão %s", box and "ok" or "NAO", btn and "ok" or "NAO")
+	end
+
+	local function lowestCommonAncestor(a, b)
+		local cur = a.Parent
+		while cur do
+			if b:IsDescendantOf(cur) then
+				return cur
+			end
+			cur = cur.Parent
+		end
+		return nil
+	end
+
+	local function codeWindow()
+		local box = pickedBox or cachedBox
+		if not box or not alivePlayerGui(box) then
+			return nil
+		end
+		local btn = pickedButton or cachedButton
+		local root
+		if btn and alivePlayerGui(btn) then
+			root = lowestCommonAncestor(box, btn)
+		end
+		if not root or root:IsA("LayerCollector") then
+			root = box.Parent
+		end
+		return root
+	end
+
+	local function writeBox(code)
+		local box = getBox()
+		if not box then return false end
+		if box.Text ~= code then
+			pcall(function()
+				box.Text = code
+			end)
+		end
+		return true
+	end
+
+	local function snapshotWindow()
+		local snap = {}
+		local root = codeWindow()
+		if not root then return snap end
+		local n = 0
+		for _, d in ipairs(root:GetDescendants()) do
+			local cn = d.ClassName
+			if cn == "TextLabel" or cn == "TextButton" then
+				snap[d] = d.Text
+			end
+			n = n + 1
+			if n > 800 then break end
+		end
+		return snap
+	end
+
+	local COOLDOWN_WORDS = { "wait", "cooldown", "aguarde", "espere", "too fast" }
+	local INVALID_WORDS = {
+		"invalid", "inválido", "invalido", "not found", "não encontrado", "nao encontrado",
+		"incorrect", "expired", "expirado", "already", "já resgat", "ja resgat",
+	}
+	local OK_WORDS = { "success", "redeemed", "claimed", "reward", "resgatado", "sucesso", "received", "recompensa" }
+
+	local function classify(text)
+		local l = SniperCore.stripTags(text):lower()
+		for _, k in ipairs(COOLDOWN_WORDS) do
+			if l:find(k, 1, true) then return "COOLDOWN" end
+		end
+		for _, k in ipairs(INVALID_WORDS) do
+			if l:find(k, 1, true) then return "INVALID" end
+		end
+		for _, k in ipairs(OK_WORDS) do
+			if l:find(k, 1, true) then return "OK" end
+		end
+		return nil
+	end
+
+	local pendingSubmit = nil
+	local toastVerdict, toastText, toastAt = nil, "", -math.huge
+
+	local function onVerdict(verdict)
+		if verdict == "OK" and cfg.manual and cfg.manualEndOnOk and core:getCode() == lastSubmitted then
+			core:endRound()
+			setCodeText("")
+		end
+	end
+
+	local OBSERVE_STEP = 0.05
+	local function observe(snap, live, prefix, seconds, since)
+		local t0 = since or os.clock()
+		local deadline = os.clock() + seconds
+		local firstNew, verdict
+		local done = false
+		while alive and live() and os.clock() < deadline and not done do
+			task.wait(OBSERVE_STEP)
+			if toastAt >= t0 then
+				verdict, firstNew, done = toastVerdict, toastText, true
+				break
+			end
+			local root = codeWindow()
+			if root then
+				local n = 0
+				for _, d in ipairs(root:GetDescendants()) do
+					local cn = d.ClassName
+					if cn == "TextLabel" or cn == "TextButton" then
+						local tx = d.Text
+						if tx ~= "" and snap[d] ~= tx then
+							snap[d] = tx
+							local v = classify(tx)
+							if v then
+								firstNew, verdict = tx, v
+								done = true
+								break
+							else
+								firstNew = firstNew or tx
+							end
+						end
+					end
+					n = n + 1
+					if n > 800 then break end
+				end
+			end
+		end
+		if not alive or not live() then return end
+		if done then
+			onVerdict(verdict)
+		end
+		if not (core.locked or cfg.manual) then return end
+		local line = prefix .. " -> " .. (verdict or "?")
+		if firstNew then
+			local short = sniperTrim(SniperCore.stripTags(firstNew))
+			if #short > 40 then
+				short = short:sub(1, 40) .. "..."
+			end
+			line = line .. ": " .. short
+		end
+		setStatus(line)
+	end
+
+	local function clickButton(btn)
+		local signals = { "Activated", "MouseButton1Click" }
+		if type(getconnections) == "function" then
+			for _, name in ipairs(signals) do
+				local okS, sig = pcall(function() return btn[name] end)
+				if okS and sig ~= nil then
+					local okC, list = pcall(getconnections, sig)
+					if okC and type(list) == "table" then
+						local live = {}
+						for _, c in ipairs(list) do
+							local okE, en = pcall(function() return c.Enabled end)
+							if not okE or en ~= false then
+								live[#live + 1] = c
+							end
+						end
+						if #live > 0 then
+							for _, c in ipairs(live) do
+								pcall(function()
+									if c.Fire then
+										c:Fire()
+									elseif c.Function then
+										c.Function()
+									end
+								end)
+							end
+							return name
+						end
+					end
+				end
+			end
+		elseif type(firesignal) == "function" then
+			for _, name in ipairs(signals) do
+				if pcall(function() firesignal(btn[name]) end) then
+					return name
+				end
+			end
+		end
+		local okV, vim = pcall(function()
+			return game:GetService("VirtualInputManager")
+		end)
+		if okV and vim then
+			local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
+			local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
+			if not (sg and sg.IgnoreGuiInset) then
+				pos = pos + Vector2.new(0, GuiService:GetGuiInset().Y)
+			end
+			local ok = pcall(function()
+				vim:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+				task.wait(0.03)
+				vim:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
+			end)
+			if ok then
+				return "VirtualInputManager"
+			end
+		end
+		return nil
+	end
+
+	local function fire(code)
+		local box = getBox()
+		if not box then return nil, "sem caixa" end
+		local btn = getButton(box, false)
+		pcall(function()
+			box.Text = code
+		end)
+		if cfg.submitDelay >= 0.016 then
+			task.wait(cfg.submitDelay)
+		end
+		if btn then
+			local prevCode, prevAt = lastSubmitted, lastSubmitAt
+			lastSubmitted, lastSubmitAt = code, os.clock()
+			if clickButton(btn) then
+				return "SUBMITTED " .. code
+			end
+			lastSubmitted, lastSubmitAt = prevCode, prevAt
+			return nil, "sem método de clique"
+		end
+		pcall(function() box:CaptureFocus() end)
+		pcall(function() box:ReleaseFocus(true) end)
+		return "sem botão — use PICK BTN"
+	end
+
+	local obsToken = 0
+	local function doSubmit(code)
+		if submitting then
+			pendingSubmit = code
+			return
+		end
+		submitting = true
+		obsToken = obsToken + 1
+		local token = obsToken
+		local since = os.clock()
+		local okS, snap = pcall(snapshotWindow)
+		if not okS then snap = {} end
+		local okF, prefix, why = pcall(fire, code)
+		submitting = false
+		if not okF then
+			setStatus("erro no submit: " .. tostring(prefix):sub(1, 70))
+			prefix = nil
+			why = nil
+		end
+		if not prefix then
+			if why then setStatus(why) end
+		else
+			setStatus(prefix)
+			task.spawn(observe, snap, function()
+				return token == obsToken
+			end, prefix, 3, since)
+		end
+		local nxt = pendingSubmit
+		if nxt then
+			pendingSubmit = nil
+			task.spawn(doSubmit, nxt)
+		end
+	end
+
+	local function apply(res, src)
+		local ev = res.event
+		if ev == "dup" or ev == "locked" or ev == "other" then
+			return
+		end
+		setCodeText(res.box)
+		if ev == "empty" then return end
+		local boxOk = true
+		if cfg.autoRedeem or cfg.manual then
+			boxOk = writeBox(res.box)
+		end
+		local base
+		if res.count > 0 then
+			base = string.format("%s %d/%s", src, res.count, res.n == math.huge and "inf" or tostring(res.n))
+			if res.censored then
+				base = base .. " · CENSURADO"
+			end
+		else
+			base = "CENSURADO"
+		end
+		if not boxOk then
+			base = base .. " · sem caixa"
+		end
+		setStatus(base)
+		if ev == "submit" and res.submit then
+			task.spawn(doSubmit, res.submit)
+		end
+	end
+
+	local function ingest(text, src)
+		if not alive or type(text) ~= "string" then return end
+		lastIn = src .. " " .. text:sub(1, 16)
+		local ok, res = pcall(core.feed, core, text, os.clock(), src)
+		if not ok then
+			setStatus("erro core: " .. tostring(res))
+			return
+		end
+		apply(res, src)
+	end
+
+	local playerIdx = {}
+	local function indexPlayer(p)
+		playerIdx[p.Name:lower()] = true
+		playerIdx[p.DisplayName:lower()] = true
+	end
+
+	local function sourceOk(plr)
+		if cfg.anySender then return true end
+		if not plr then return false end
+		if SniperCore.matchName(plr.Name, cfg.sources) then return true end
+		return cfg.matchDisplayName and (SniperCore.matchName(plr.DisplayName, cfg.sources)) or false
+	end
+
+	-- Captura de Chat (TextChatService ou Legacy Chatted)
+	do
+		local okVer, chatVer = pcall(function()
+			return TextChatService.ChatVersion
+		end)
+		local useTCS = okVer and chatVer == Enum.ChatVersion.TextChatService
+		pathName = useTCS and "TCS" or "Chatted"
+
+		if useTCS then
+			local seenIds, seenCount = {}, 0
+			local function onTcsMessage(msg)
+				if not alive or not cfg.captureChat then return end
+				local id = msg.MessageId
+				if id and id ~= "" then
+					if seenIds[id] then return end
+					seenIds[id] = true
+					seenCount = seenCount + 1
+					if seenCount > 400 then
+						seenIds, seenCount = {}, 0
+					end
+				end
+				stats.chatSeen = stats.chatSeen + 1
+				local ts = msg.TextSource
+				local accepted
+				if ts then
+					accepted = sourceOk(Players:GetPlayerByUserId(ts.UserId))
+				else
+					accepted = cfg.anySender
+				end
+				if accepted then
+					stats.chatSrc = stats.chatSrc + 1
+					ingest(msg.Text, "chat")
+				end
+				refreshStatus()
+			end
+
+			local okMsg, c = pcall(function()
+				return TextChatService.MessageReceived:Connect(onTcsMessage)
+			end)
+			if okMsg and c then track(c) end
+
+			pcall(function()
+				local folder = TextChatService:FindFirstChild("TextChannels")
+				if not folder then return end
+				local function hookChannel(ch)
+					if ch:IsA("TextChannel") then
+						local ok, conn = pcall(function()
+							return ch.MessageReceived:Connect(onTcsMessage)
+						end)
+						if ok and conn then track(conn) end
+					end
+				end
+				for _, ch in ipairs(folder:GetChildren()) do
+					hookChannel(ch)
+				end
+				track(folder.ChildAdded:Connect(hookChannel))
+			end)
+		else
+			local function hookChat(plr)
+				track(plr.Chatted:Connect(function(message)
+					if not alive or not cfg.captureChat then return end
+					stats.chatSeen = stats.chatSeen + 1
+					if sourceOk(plr) then
+						stats.chatSrc = stats.chatSrc + 1
+						ingest(message, "chat")
+					end
+					refreshStatus()
+				end))
+			end
+			for _, p in ipairs(Players:GetPlayers()) do
+				hookChat(p)
+			end
+			track(Players.PlayerAdded:Connect(hookChat))
+		end
+
+		for _, p in ipairs(Players:GetPlayers()) do
+			indexPlayer(p)
+		end
+		track(Players.PlayerAdded:Connect(indexPlayer))
+	end
+
+	-- Captura de Banner / Feed em PlayerGui
+	local LBL = setmetatable({}, { __mode = "k" })
+	local nameLabels = setmetatable({}, { __mode = "k" })
+	local hookLabel
+
+	do
+		local GAME_RESPONSES = {
+			"wait before", "already", "redeemed", "expired", "invalid", "inválido", "not found", "não encontrado", "incorrect",
+		}
+		local HOT_LIMIT = 10
+
+		local function isSourceName(s)
+			if cfg.anySender then
+				return playerIdx[SniperCore.normalizeName(s):lower()] == true
+			end
+			return (SniperCore.matchName(s, cfg.sources))
+		end
+
+		local function splitPrefix(plain)
+			if cfg.anySender then
+				local name, rest = plain:match("^%s*@?([^:]-)%s*:%s*(.*)$")
+				if name and name ~= "" and playerIdx[name:lower()] then
+					return rest, true
+				end
+				return plain, false
+			end
+			return SniperCore.stripSender(plain, cfg.sources)
+		end
+
+		local function countTexts(root, limit)
+			local n = 0
+			local function walk(o, depth)
+				if depth > 6 then return end
+				for _, ch in ipairs(o:GetChildren()) do
+					local cn = ch.ClassName
+					if (cn == "TextLabel" or cn == "TextButton") and ch.Text:find("%S") then
+						n = n + 1
+					end
+					if n > limit then return end
+					walk(ch, depth + 1)
+					if n > limit then return end
+				end
+			end
+			walk(root, 0)
+			return n
+		end
+
+		local function rowOf(label)
+			local best, cur = label, label
+			for _ = 1, 4 do
+				local p = cur.Parent
+				if not p or not p:IsA("GuiObject") then break end
+				if countTexts(p, 3) > 3 then break end
+				best, cur = p, p
+			end
+			return best
+		end
+
+		local function soloRow(label)
+			local best, cur = label, label
+			for _ = 1, 4 do
+				local p = cur.Parent
+				if not p or not p:IsA("GuiObject") then break end
+				if countTexts(p, 1) > 1 then break end
+				best, cur = p, p
+			end
+			return best
+		end
+
+		local function inspectRow(label, rec)
+			local now = os.clock()
+			local row = rec.row
+			if not row or now - (rec.rowT or 0) > 2 or not alivePlayerGui(row) then
+				row = rowOf(label)
+				rec.row, rec.rowT = row, now
+			end
+			local named, avatar, other = false, false, false
+			for nl in pairs(nameLabels) do
+				if nl ~= label and nl:IsDescendantOf(row) then
+					if isSourceName(sniperTrim(SniperCore.stripTags(nl.Text))) then
+						named = true
+						break
+					end
+					nameLabels[nl] = nil
+				end
+			end
+			local function visit(o)
+				local cn = o.ClassName
+				if (cn == "ImageLabel" or cn == "ImageButton") and o.Image ~= "" then
+					avatar = true
+				end
+				if isSourceName(o.Name) then
+					named = true
+				elseif playerIdx[o.Name:lower()] then
+					other = true
+				end
+				if o ~= label and (cn == "TextLabel" or cn == "TextButton") then
+					local t = sniperTrim(SniperCore.stripTags(o.Text))
+					if t ~= "" and #t <= 24 and not isSourceName(t) and playerIdx[t:lower()] then
+						other = true
+					end
+				end
+			end
+			local solo = soloRow(label)
+			visit(solo)
+			local n = 0
+			for _, d in ipairs(solo:GetDescendants()) do
+				visit(d)
+				n = n + 1
+				if n > 60 then break end
+			end
+			return named, avatar, other
+		end
+
+		local function inBannerZone(label)
+			local zones = cfg.bannerRows
+			if type(zones) ~= "table" or #zones == 0 then
+				return true
+			end
+			local p = label.Parent
+			local depth = 0
+			while p and depth < 40 do
+				local n = string.lower(p.Name)
+				for _, z in ipairs(zones) do
+					if n == string.lower(z) then
+						return true
+					end
+				end
+				p = p.Parent
+				depth = depth + 1
+			end
+			return false
+		end
+
+		local function isBannerWord(plain, maxWords, learned)
+			local n = 0
+			for token in plain:gmatch("%S+") do
+				n = n + 1
+				if n > maxWords then return false end
+				if cfg.bannerLettersOnly then
+					local okTok
+					if learned then
+						okTok = token:match("^[%w'%-]+$") ~= nil
+					else
+						okTok = token:match("^[%a'%-]+$") ~= nil
+							or (cfg.manual and type(cfg.bannerRows) == "table" and #cfg.bannerRows > 0 and token:match("^%d+$") ~= nil)
+					end
+					if not okTok then return false end
+				elseif not token:find("%w") then
+					return false
+				end
+			end
+			return n > 0
+		end
+
+		local lockedRows = setmetatable({}, { __mode = "k" })
+		local rowBursts = setmetatable({}, { __mode = "k" })
+
+		local function rowKey(label)
+			local solo = soloRow(label)
+			return solo.Parent, solo.Name
+		end
+
+		local function isLockedRow(parent, name)
+			return parent ~= nil and lockedRows[parent] ~= nil and lockedRows[parent][name] == true
+		end
+
+		local function lockRow(parent, name)
+			if not parent then return end
+			lockedRows[parent] = lockedRows[parent] or {}
+			lockedRows[parent][name] = true
+			lockNote = tostring(parent.Name) .. "/" .. tostring(name)
+		end
+
+		local function noteBurst(parent, name, text, now)
+			if not parent then return nil end
+			local byName = rowBursts[parent]
+			if not byName then
+				byName = {}
+				rowBursts[parent] = byName
+			end
+			local list = byName[name]
+			if not list then
+				list = {}
+				byName[name] = list
+			end
+			while #list > 0 and now - list[1].t > 10 do
+				table.remove(list, 1)
+			end
+			local seen = false
+			for _, e in ipairs(list) do
+				if e.text == text then seen = true end
+			end
+			if not seen then
+				list[#list + 1] = { text = text, t = now }
+			end
+			if #list >= cfg.bannerBurst then
+				local out = {}
+				for _, e in ipairs(list) do
+					out[#out + 1] = e.text
+				end
+				byName[name] = nil
+				return out
+			end
+			return nil
+		end
+
+		local function evaluate(label, rec, raw)
+			if #raw > 600 then
+				nameLabels[label] = nil
+				return
+			end
+			local plain = sniperTrim(SniperCore.stripTags(raw))
+			if plain == "" or #plain > 200 then
+				nameLabels[label] = nil
+				return
+			end
+			if inOurGui(label) then return end
+			local win = codeWindow()
+			if win and label:IsDescendantOf(win) then
+				nameLabels[label] = nil
+				return
+			end
+			if isSourceName(plain) then
+				nameLabels[label] = true
+				return
+			end
+			nameLabels[label] = nil
+			if lowerHas(plain, GAME_RESPONSES) then
+				if os.clock() - lastSubmitAt <= 3.5 then
+					local v = classify(plain)
+					if v then
+						toastVerdict, toastText, toastAt = v, plain, os.clock()
+						onVerdict(v)
+					end
+				end
+				return
+			end
+			local rest, had = splitPrefix(plain)
+			if had then
+				if rest ~= "" then
+					stats.feedSeen, stats.feedSrc, diagNote = stats.feedSeen + 1, stats.feedSrc + 1, ""
+					ingest(rest, "feed")
+				end
+				return
+			end
+			local named, avatar, other = inspectRow(label, rec)
+			if not (named or (avatar and #plain <= 60)) then return end
+			if not named and not inBannerZone(label) then
+				stats.outside = stats.outside + 1
+				return
+			end
+			local function accept(text)
+				stats.feedSeen = stats.feedSeen + 1
+				if named or cfg.anySender or (cfg.banner and not other) then
+					stats.feedSrc, diagNote = stats.feedSrc + 1, ""
+					ingest(text, "feed")
+				elseif other then
+					diagNote = "feed de outro jogador: " .. text:sub(1, 24)
+					refreshStatus()
+				else
+					diagNote = "feed sem nome: " .. text:sub(1, 24) .. " (CFG.banner = false)"
+					refreshStatus()
+				end
+			end
+			local parent, rname = rowKey(label)
+			local locked = isLockedRow(parent, rname)
+			if not isBannerWord(plain, locked and cfg.bannerLockedWords or cfg.bannerMaxWords, locked) then
+				return
+			end
+			if locked then
+				accept(plain)
+				return
+			end
+			local now = os.clock()
+			local young = rec.born ~= nil and (now - rec.born) <= cfg.bannerGrace
+			if young or rec.fromEmpty == true then
+				lockRow(parent, rname)
+				accept(plain)
+				return
+			end
+			local replay = noteBurst(parent, rname, plain, now)
+			if replay then
+				lockRow(parent, rname)
+				for _, text in ipairs(replay) do
+					accept(text)
+				end
+				return
+			end
+			diagNote = "feed fixo ignorado: " .. plain:sub(1, 24)
+			refreshStatus()
+		end
+
+		local function unhook(label)
+			local rec = LBL[label]
+			if rec then
+				disconnect(rec.conn)
+				disconnect(rec.dconn)
+				LBL[label] = nil
+			end
+			nameLabels[label] = nil
+		end
+
+		local function onLabelText(label, rec)
+			if not alive then return end
+			local now = os.clock()
+			if now - rec.wStart > 1 then
+				rec.wStart, rec.n = now, 0
+			end
+			rec.n = rec.n + 1
+			if rec.n > HOT_LIMIT then
+				disconnect(rec.conn)
+				rec.conn = nil
+				nameLabels[label] = nil
+				return
+			end
+			local text = label.Text
+			if text == rec.t then return end
+			rec.fromEmpty = (rec.t == "")
+			rec.t = text
+			evaluate(label, rec, text)
+		end
+
+		hookLabel = function(label, fresh)
+			if LBL[label] or inOurGui(label) then return end
+			local rec = { t = label.Text, wStart = os.clock(), n = 0, born = fresh and os.clock() or nil }
+			LBL[label] = rec
+			rec.conn = label:GetPropertyChangedSignal("Text"):Connect(function()
+				onLabelText(label, rec)
+			end)
+			rec.dconn = label.Destroying:Connect(function()
+				unhook(label)
+			end)
+			if rec.t ~= "" and #rec.t <= 200 and isSourceName(sniperTrim(SniperCore.stripTags(rec.t))) then
+				nameLabels[label] = true
+			end
+			if fresh and rec.t ~= "" then
+				local text0 = rec.t
+				task.defer(function()
+					if alive and LBL[label] == rec and rec.t == text0 then
+						evaluate(label, rec, text0)
+					end
+				end)
+			end
+		end
+	end
+
+	-- Sistema de seleção manual (PICK BOX / PICK BUTTON)
+	local picking = nil
+
+	local function refreshPick()
+		if uiPickBox then
+			local active = (picking == "box")
+			uiPickBox.Text = active and "CLICK BOX" or "PICK BOX"
+			uiPickBox.BackgroundColor3 = active and Theme.PrimaryDark or Theme.Surface
+			uiPickBox.TextColor3 = active and Theme.Text or Theme.Text
+			if uiPickBoxStroke then
+				uiPickBoxStroke.Color = active and Theme.Primary or Theme.Border
+			end
+		end
+		if uiPickBtn then
+			local active = (picking == "button")
+			uiPickBtn.Text = active and "CLICK BTN" or "PICK BTN"
+			uiPickBtn.BackgroundColor3 = active and Theme.PrimaryDark or Theme.Surface
+			uiPickBtn.TextColor3 = active and Theme.Text or Theme.Text
+			if uiPickBtnStroke then
+				uiPickBtnStroke.Color = active and Theme.Primary or Theme.Border
+			end
+		end
+	end
+
+	local function startPick(kind)
+		if picking == kind then
+			picking = nil
+			setStatus("pick cancelado")
+		else
+			picking = kind
+			setStatus(kind == "box" and "clique na caixa de código" or "clique no botão de resgatar")
+		end
+		refreshPick()
+	end
+
+	local function pointerPos(input)
+		if input.UserInputType == Enum.UserInputType.Touch then
+			return Vector2.new(input.Position.X, input.Position.Y)
+		end
+		return UserInputService:GetMouseLocation() - GuiService:GetGuiInset()
+	end
+
+	local function hitTest(p, kind)
+		local inset = GuiService:GetGuiInset()
+		local camera = Workspace.CurrentCamera
+		local vp = camera and camera.ViewportSize or Vector2.new(1920, 1080)
+		local best, bestArea, loose, looseArea
+		for _, d in ipairs(PlayerGui:GetDescendants()) do
+			if d:IsA("GuiObject") and (kind ~= "box" or d:IsA("TextBox")) and not inOurGui(d) then
+				local sg = d:FindFirstAncestorWhichIsA("ScreenGui")
+				if sg then
+					local px, py = p.X, p.Y
+					if sg.IgnoreGuiInset then
+						px, py = px + inset.X, py + inset.Y
+					end
+					local ap, as = d.AbsolutePosition, d.AbsoluteSize
+					if as.X > 0 and as.Y > 0 and px >= ap.X and px <= ap.X + as.X and py >= ap.Y and py <= ap.Y + as.Y and isVisible(d) then
+						local area = as.X * as.Y
+						if kind == "box" or d:IsA("GuiButton") then
+							if not best or area < bestArea then
+								best, bestArea = d, area
+							end
+						elseif area < vp.X * vp.Y * 0.4 then
+							if not loose or area < looseArea then
+								loose, looseArea = d, area
+							end
+						end
+					end
+				end
+			end
+		end
+		return best or loose
+	end
+
+	local function applyPick(kind, input)
+		local p = pointerPos(input)
+		local hit = hitTest(p, kind)
+		if not hit and input.UserInputType == Enum.UserInputType.Touch then
+			hit = hitTest(p - GuiService:GetGuiInset(), kind)
+		end
+		if not hit then
+			setStatus("nada sob o ponteiro")
+			return
+		end
+		if kind == "box" then
+			pickedBox = hit
+			setCachedBox(hit)
+			setStatus("caixa: " .. hit.Name)
+		else
+			pickedButton = hit
+			setStatus("botão: " .. hit.Name)
+		end
+	end
+
+	local function overPanel(input)
+		if not mainFrame or not mainFrame.Visible then return false end
+		local p = pointerPos(input)
+		if screenGui and screenGui.IgnoreGuiInset then
+			p = p + GuiService:GetGuiInset()
+		end
+		local ap, as = mainFrame.AbsolutePosition, mainFrame.AbsoluteSize
+		return p.X >= ap.X and p.X <= ap.X + as.X and p.Y >= ap.Y and p.Y <= ap.Y + as.Y
+	end
+
+	local function doClear()
+		core:reset()
+		obsToken = obsToken + 1
+		pendingSubmit = nil
+		local box = getBox()
+		if box and box.Parent then
+			pcall(function()
+				box.Text = ""
+			end)
+		end
+		setCodeText("")
+		setStatus("limpo")
+	end
+
+	local function shutdown()
+		if not alive then return end
+		alive = false
+		obsToken = obsToken + 1
+		for _, c in ipairs(conns) do
+			disconnect(c)
+		end
+		conns = {}
+		disconnect(guardConn)
+		guardConn = nil
+		for _, rec in pairs(LBL) do
+			disconnect(rec.conn)
+			disconnect(rec.dconn)
+		end
+		LBL = setmetatable({}, { __mode = "k" })
+		nameLabels = setmetatable({}, { __mode = "k" })
+		if ENV.CODE_SNIPER == handle then
+			ENV.CODE_SNIPER = nil
+		end
+	end
+
+	-- ========================================================
+	-- [ INTERFACE DA ABA MATUE SNIPER (TEMA ROXO PREMIUM) ]
+	-- ========================================================
+	local armToggles = {}
+	local manualToggle
+
+	-- 1. Toggle: Auto Redeem
+	local autoRedeemToggle = CreateStyledToggle(parentPage, "Auto Redeem", cfg.autoRedeem, 1, function(v)
+		cfg.autoRedeem = v
+		if v and core:isOpen(os.clock()) then
+			writeBox(core:getCode())
+		end
+	end)
+	armToggles[#armToggles + 1] = autoRedeemToggle
+
+	-- 2. Toggle: Auto Submit
+	local autoSubmitToggle = CreateStyledToggle(parentPage, "Auto Submit", cfg.autoSubmit, 2, function(v)
+		core:setAutoSubmit(v)
+	end)
+	armToggles[#armToggles + 1] = autoSubmitToggle
+
+	-- 3. Stepper: Submit After (- | N/INF | +)
+	local saFrame = Instance.new("Frame", parentPage)
+	saFrame.Size = UDim2.new(1, -24, 0, 44)
+	saFrame.BackgroundColor3 = Theme.Surface
+	saFrame.BorderSizePixel = 0
+	saFrame.LayoutOrder = 3
+	Instance.new("UICorner", saFrame).CornerRadius = UDim.new(0, 8)
+	local saStroke = Instance.new("UIStroke", saFrame)
+	saStroke.Color = Theme.Border
+	saStroke.Thickness = 1
+
+	local saTitle = Instance.new("TextLabel", saFrame)
+	saTitle.Size = UDim2.new(0.55, 0, 1, 0)
+	saTitle.Position = UDim2.new(0, 14, 0, 0)
+	saTitle.BackgroundTransparency = 1
+	saTitle.Font = Enum.Font.GothamMedium
+	saTitle.TextSize = 13
+	saTitle.TextColor3 = Theme.Text
+	saTitle.Text = "Submit After"
+	saTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+	local function createStepBtn(symbol, rightOffset)
+		local b = Instance.new("TextButton", saFrame)
+		b.Size = UDim2.new(0, 24, 0, 24)
+		b.AnchorPoint = Vector2.new(1, 0.5)
+		b.Position = UDim2.new(1, rightOffset, 0.5, 0)
+		b.BackgroundColor3 = Theme.Background
+		b.Text = symbol
+		b.TextColor3 = Theme.Text
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 14
+		b.AutoButtonColor = false
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		local st = Instance.new("UIStroke", b)
+		st.Color = Theme.Border
+		hoverEffect(b, Theme.SurfaceHover, Theme.Background)
+		return b
+	end
+
+	local minusBtn = createStepBtn("-", -72)
+	local plusBtn = createStepBtn("+", -12)
+
+	uiN = Instance.new("TextLabel", saFrame)
+	uiN.Size = UDim2.new(0, 34, 0, 24)
+	uiN.AnchorPoint = Vector2.new(1, 0.5)
+	uiN.Position = UDim2.new(1, -37, 0.5, 0)
+	uiN.BackgroundTransparency = 1
+	uiN.Font = Enum.Font.GothamBlack
+	uiN.TextSize = 13
+	uiN.TextColor3 = Theme.Primary
+	uiN.Text = ""
+
+	local function syncN()
+		local inf = cfg.submitAfter == math.huge
+		uiN.Text = inf and "INF" or tostring(cfg.submitAfter)
+		uiN.TextSize = inf and 11 or 13
+		if manualToggle then
+			manualToggle.show(cfg.manual)
+		end
+	end
+	syncN()
+
+	local function changeN(delta)
+		local cur = cfg.submitAfter
+		local target
+		if cur == math.huge then
+			target = delta > 0 and math.huge or 5
+		elseif cur + delta > 5 then
+			target = math.huge
+		else
+			target = cur + delta
+		end
+		core:setSubmitAfter(target)
+		syncN()
+		setCodeText(core:getCode())
+		if cfg.submitAfter == math.huge then
+			setStatus("SUBMIT AFTER = INF (manual: 1 submit por word)")
+		else
+			setStatus("N = " .. cfg.submitAfter .. " (rodada limpa)")
+		end
+	end
+
+	track(minusBtn.Activated:Connect(function() changeN(-1) end))
+	track(plusBtn.Activated:Connect(function() changeN(1) end))
+
+	-- 4. Toggle: Manual Mode
+	manualToggle = CreateStyledToggle(parentPage, "Manual Mode", cfg.manual, 4, function(v)
+		core:setManual(v)
+		syncN()
+		setCodeText(core:getCode())
+		setStatus(v and "MANUAL: submit after INF, 1 submit por word" or ("modo normal, N = " .. cfg.submitAfter))
+	end)
+	armToggles[#armToggles + 1] = manualToggle
+
+	-- 5. Botões de Ação (PICK BOX | PICK BTN | CLEAR [Q])
+	local actRow = Instance.new("Frame", parentPage)
+	actRow.Size = UDim2.new(1, -24, 0, 34)
+	actRow.BackgroundTransparency = 1
+	actRow.LayoutOrder = 5
+
+	local actLayout = Instance.new("UIListLayout", actRow)
+	actLayout.FillDirection = Enum.FillDirection.Horizontal
+	actLayout.Padding = UDim.new(0, 6)
+	actLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+	local function createActionBtn(text, isDanger, order)
+		local baseBg = isDanger and Theme.DangerDark or Theme.Surface
+		local hoverBg = isDanger and Theme.Danger or Theme.SurfaceHover
+		local strokeCol = isDanger and Theme.Danger or Theme.Border
+
+		local b = Instance.new("TextButton", actRow)
+		b.Size = UDim2.new(1 / 3, -4, 1, 0)
+		b.BackgroundColor3 = baseBg
+		b.Text = text
+		b.TextColor3 = Theme.Text
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 10
+		b.AutoButtonColor = false
+		b.LayoutOrder = order
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+
+		local st = Instance.new("UIStroke", b)
+		st.Color = strokeCol
+		st.Thickness = 1
+
+		b.MouseEnter:Connect(function()
+			if not ((b == uiPickBox and picking == "box") or (b == uiPickBtn and picking == "button")) then
+				TweenService:Create(b, Anim.Fast, {BackgroundColor3 = hoverBg}):Play()
+			end
+		end)
+		b.MouseLeave:Connect(function()
+			if not ((b == uiPickBox and picking == "box") or (b == uiPickBtn and picking == "button")) then
+				TweenService:Create(b, Anim.Fast, {BackgroundColor3 = baseBg}):Play()
+			end
+		end)
+
+		return b, st
+	end
+
+	uiPickBox, uiPickBoxStroke = createActionBtn("PICK BOX", false, 1)
+	uiPickBtn, uiPickBtnStroke = createActionBtn("PICK BTN", false, 2)
+	local clearBtn = createActionBtn("CLEAR [" .. cfg.keyClear .. "]", true, 3)
+
+	track(uiPickBox.Activated:Connect(function() startPick("box") end))
+	track(uiPickBtn.Activated:Connect(function() startPick("button") end))
+	track(clearBtn.Activated:Connect(doClear))
+
+	-- 6. Card do Buffer
+	local bufferCard = Instance.new("Frame", parentPage)
+	bufferCard.Size = UDim2.new(1, -24, 0, 34)
+	bufferCard.BackgroundColor3 = Theme.Surface
+	bufferCard.BorderSizePixel = 0
+	bufferCard.LayoutOrder = 6
+	Instance.new("UICorner", bufferCard).CornerRadius = UDim.new(0, 8)
+	local bufStroke = Instance.new("UIStroke", bufferCard)
+	bufStroke.Color = Theme.Primary
+	bufStroke.Thickness = 1
+
+	uiCode = Instance.new("TextLabel", bufferCard)
+	uiCode.Size = UDim2.new(1, -16, 1, 0)
+	uiCode.Position = UDim2.new(0, 8, 0, 0)
+	uiCode.BackgroundTransparency = 1
+	uiCode.Font = Enum.Font.Code
+	uiCode.TextSize = 12
+	uiCode.TextColor3 = Theme.Primary
+	uiCode.TextXAlignment = Enum.TextXAlignment.Left
+	uiCode.TextTruncate = Enum.TextTruncate.AtEnd
+	uiCode.Text = "BUFFER: -"
+
+	-- 7. Console de Status
+	local statusCard = Instance.new("Frame", parentPage)
+	statusCard.Size = UDim2.new(1, -24, 0, 84)
+	statusCard.BackgroundColor3 = Color3.fromRGB(11, 7, 16)
+	statusCard.BorderSizePixel = 0
+	statusCard.LayoutOrder = 7
+	Instance.new("UICorner", statusCard).CornerRadius = UDim.new(0, 8)
+	local stStroke = Instance.new("UIStroke", statusCard)
+	stStroke.Color = Theme.Border
+	stStroke.Thickness = 1
+
+	uiStatus = Instance.new("TextLabel", statusCard)
+	uiStatus.Size = UDim2.new(1, -12, 1, -10)
+	uiStatus.Position = UDim2.new(0, 6, 0, 5)
+	uiStatus.BackgroundTransparency = 1
+	uiStatus.Font = Enum.Font.Code
+	uiStatus.TextSize = 10
+	uiStatus.TextColor3 = Theme.TextMuted
+	uiStatus.TextXAlignment = Enum.TextXAlignment.Left
+	uiStatus.TextYAlignment = Enum.TextYAlignment.Top
+	uiStatus.TextWrapped = true
+	uiStatus.Text = ""
+
+	-- Inicialização de Status e Atalhos (E / Q)
+	setStatus(
+		"IDLE · "
+		.. (cfg.anySender and "qualquer remetente" or ("banner " .. table.concat(cfg.sources, ", ")))
+		.. (cfg.captureChat and " + chat" or "")
+		.. " · " .. cfg.keyArm .. " arma · " .. cfg.keyClear .. " limpa"
+	)
+	setCodeText("")
+	refreshPick()
+
+	local function armAll()
+		local allOn = true
+		for _, t in ipairs(armToggles) do
+			if not t.get() then
+				allOn = false
+			end
+		end
+		for _, t in ipairs(armToggles) do
+			t.set(not allOn)
+		end
+		setStatus(allOn and "DESARMADO" or "ARMADO: auto redeem + manual + auto submit")
+	end
+
+	local function keyOf(name)
+		local ok, k = pcall(function() return Enum.KeyCode[name] end)
+		return ok and k or nil
+	end
+
+	local keyArm, keyClear = keyOf(cfg.keyArm), keyOf(cfg.keyClear)
+
+	track(UserInputService.InputBegan:Connect(function(input)
+		if not alive then return end
+		local ut = input.UserInputType
+		if picking and (ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch) then
+			if overPanel(input) then return end
+			local kind = picking
+			picking = nil
+			refreshPick()
+			applyPick(kind, input)
+			return
+		end
+		if ut == Enum.UserInputType.Keyboard and UserInputService:GetFocusedTextBox() == nil then
+			if keyClear ~= nil and input.KeyCode == keyClear then
+				doClear()
+			elseif keyArm ~= nil and input.KeyCode == keyArm then
+				armAll()
+			end
+		end
+	end))
+
+	track(PlayerGui.DescendantAdded:Connect(function(inst)
+		if not alive then return end
+		local cn = inst.ClassName
+		if cn == "TextLabel" then
+			hookLabel(inst, true)
+		elseif cn == "TextBox" then
+			noteBox(inst)
+		end
+	end))
+
+	task.spawn(function()
+		local list = PlayerGui:GetDescendants()
+		for i, d in ipairs(list) do
+			if not alive then return end
+			local cn = d.ClassName
+			if cn == "TextLabel" then
+				hookLabel(d, false)
+			elseif cn == "TextBox" then
+				noteBox(d)
+			end
+			if i % 250 == 0 then
+				task.wait()
+			end
+		end
+	end)
+
+	handle = { shutdown = shutdown }
+	ENV.CODE_SNIPER = handle
+	return shutdown
+end
+
+local okSniper, resSniper = pcall(initMatueSniper, sniperPage)
+if okSniper then
+	sniperShutdown = resSniper
+else
+	warn("[MatueSniper] ERRO ao iniciar: " .. tostring(resSniper))
+end
