@@ -48,196 +48,382 @@ local State = {
 
 local LogicActions = {}
 local VisualUpdaters = {}
+local screenGui = nil
 
 -- ============================================================
--- [ LÓGICA: ANTI-LAG / MODO MASSINHA (A CADA 2 SEGUNDOS) ]
+-- [ LÓGICA: ANTI-LAG ULTRA / REAL-TIME + ANTI-DESSINC ]
 -- ============================================================
-local antiLagConn = nil
-local antiLagLoopRunning = false
-local pendingObjects = {}
+local Lighting = game:GetService("Lighting")
+
+local ZERO_RANGE = NumberRange.new(0, 0)
+local INVISIBLE_SEQ = NumberSequence.new(1)
+local SMOOTH_PLASTIC = Enum.Material.SmoothPlastic
+local MAX_FRAME_BUDGET = 0.002 -- Limite de 2ms por frame para evitar travamento/dessincronização
+
+local antiLagConns = {}
+local antiLagSessionId = 0
+
+-- Fila O(1) processada por orçamento de tempo no Heartbeat
+local pendingQueue = {}
 local pendingSet = {}
+local queueHead = 1
+local queueTail = 0
 
-local function simplifyObject(obj)
-	if not obj or not obj.Parent then return end
-	if obj.Name == "_matueESP" then return end
+local function resetAntiLagQueue()
+	pendingQueue = {}
+	pendingSet = {}
+	queueHead = 1
+	queueTail = 0
+end
 
-	pcall(function()
-		if obj:IsA("BasePart") then
-			obj.Material = Enum.Material.SmoothPlastic
-			obj.Reflectance = 0
-			obj.CastShadow = false
-			if obj:IsA("MeshPart") then
-				obj.TextureID = ""
-			end
-		elseif obj:IsA("SpecialMesh") then
-			obj.TextureId = ""
-		elseif obj:IsA("SurfaceAppearance") then
-			obj:Destroy()
-		elseif obj:IsA("Decal") or obj:IsA("Texture") then
-			obj.Transparency = 1
-		elseif obj:IsA("ParticleEmitter")
-			or obj:IsA("Trail")
-			or obj:IsA("Beam")
-			or obj:IsA("Fire")
-			or obj:IsA("Sparkles")
-			or obj:IsA("Smoke") then
-			obj.Enabled = false
-		elseif obj:IsA("Explosion") then
-			obj.Visible = false
+local function enqueueObject(obj)
+	if not obj or not obj.Parent or obj.Name == "_matueESP" then return end
+	if not pendingSet[obj] then
+		pendingSet[obj] = true
+		queueTail += 1
+		pendingQueue[queueTail] = obj
+	end
+end
+
+local function safeDestroy(obj)
+	task.defer(function()
+		if obj and obj.Parent then
+			pcall(obj.Destroy, obj)
 		end
 	end)
 end
 
-local function cleanCharacter(char)
-	if not char then return end
+local function clearMeshTexture(meshPart)
+	meshPart.TextureID = ""
+end
 
+local function neutralizeParticle(obj)
+	obj.Enabled = false
+	obj.Rate = 0
+	obj.Lifetime = ZERO_RANGE
+	obj.Transparency = INVISIBLE_SEQ
+	obj:Clear()
+end
+
+local function neutralizeTrail(obj)
+	obj.Enabled = false
+	obj.Lifetime = 0
+	obj.Transparency = INVISIBLE_SEQ
+end
+
+local function neutralizeBeam(obj)
+	obj.Enabled = false
+	obj.Transparency = INVISIBLE_SEQ
+end
+
+local function neutralizeFire(obj)
+	obj.Enabled = false
+	obj.Size = 0
+	obj.Heat = 0
+end
+
+local function neutralizeSmoke(obj)
+	obj.Enabled = false
+	obj.Opacity = 0
+	obj.Size = 0
+end
+
+local function neutralizeLight(obj)
+	obj.Enabled = false
+	obj.Shadows = false
+	obj.Brightness = 0
+	obj.Range = 0
+end
+
+local function disableGenericEffect(obj)
+	obj.Enabled = false
+end
+
+local function neutralizeExplosion(obj)
+	obj.Visible = false
+end
+
+local function hideDecalOrTexture(obj)
+	if obj.Transparency ~= 1 then
+		obj.Transparency = 1
+	end
+end
+
+local function clearSpecialMesh(obj)
+	if obj.TextureId ~= "" then
+		obj.TextureId = ""
+	end
+end
+
+local function neutralizeAtmosphere(obj)
+	obj.Density = 0
+	obj.Glare = 0
+	obj.Haze = 0
+end
+
+local function neutralizeClouds(obj)
+	obj.Enabled = false
+	obj.Cover = 0
+end
+
+local function disableHighlight(obj)
+	if obj.Name ~= "_matueESP" then
+		obj.Enabled = false
+	end
+end
+
+-- Despacho rápido O(1) por ClassName para neutralizar efeitos no exato instante que nascem
+local InstantHandlers = {
+	ParticleEmitter = neutralizeParticle,
+	Trail = neutralizeTrail,
+	Beam = neutralizeBeam,
+	Fire = neutralizeFire,
+	Smoke = neutralizeSmoke,
+	Sparkles = disableGenericEffect,
+	Explosion = neutralizeExplosion,
+	PointLight = neutralizeLight,
+	SpotLight = neutralizeLight,
+	SurfaceLight = neutralizeLight,
+	Decal = hideDecalOrTexture,
+	Texture = hideDecalOrTexture,
+	SpecialMesh = clearSpecialMesh,
+	Highlight = disableHighlight,
+	BlurEffect = disableGenericEffect,
+	SunRaysEffect = disableGenericEffect,
+	ColorCorrectionEffect = disableGenericEffect,
+	BloomEffect = disableGenericEffect,
+	DepthOfFieldEffect = disableGenericEffect,
+	Atmosphere = neutralizeAtmosphere,
+	Clouds = neutralizeClouds,
+
+	-- Acessórios, roupas clássicas, roupas 3D (Layered) e texturas PBR pesadas
+	Accessory = safeDestroy,
+	Hat = safeDestroy,
+	Shirt = safeDestroy,
+	Pants = safeDestroy,
+	ShirtGraphic = safeDestroy,
+	CharacterMesh = safeDestroy,
+	SurfaceAppearance = safeDestroy,
+	WrapLayer = safeDestroy,
+	WrapTarget = safeDestroy
+}
+
+local function simplifyGeometry(obj)
+	if not obj or not obj.Parent or obj.Name == "_matueESP" then return end
+	if obj:IsA("BasePart") and not obj:IsA("Terrain") then
+		if obj.Material ~= SMOOTH_PLASTIC then
+			obj.Material = SMOOTH_PLASTIC
+		end
+		if obj.Reflectance ~= 0 then
+			obj.Reflectance = 0
+		end
+		if obj.CastShadow then
+			obj.CastShadow = false
+		end
+		if obj.ClassName == "MeshPart" and obj.TextureID ~= "" then
+			pcall(clearMeshTexture, obj)
+		end
+	end
+end
+
+-- Retorna true se já foi neutralizado imediatamente em tempo real
+local function handleObjectRealtime(obj)
+	if not obj or not obj.Parent or obj.Name == "_matueESP" then
+		return true
+	end
+
+	local handler = InstantHandlers[obj.ClassName]
+	if handler then
+		pcall(handler, obj)
+		return true
+	end
+
+	return false
+end
+
+local function processObjectFull(obj)
+	if not handleObjectRealtime(obj) then
+		pcall(simplifyGeometry, obj)
+	end
+end
+
+local function queueCharacterClean(char)
+	if not char or not char.Parent then return end
 	for _, item in ipairs(char:GetDescendants()) do
-		if item.Name ~= "_matueESP" then
-			pcall(function()
-				if item:IsA("Accessory")
-					or item:IsA("Hat")
-					or item:IsA("Shirt")
-					or item:IsA("Pants")
-					or item:IsA("ShirtGraphic")
-					or item:IsA("CharacterMesh")
-					or item:IsA("SurfaceAppearance") then
-					item:Destroy()
-				elseif item:IsA("BasePart") then
-					item.Material = Enum.Material.SmoothPlastic
-					item.Reflectance = 0
-					item.CastShadow = false
-					if item:IsA("MeshPart") then
-						item.TextureID = ""
-					end
-				elseif item:IsA("SpecialMesh") then
-					item.TextureId = ""
-				elseif item:IsA("Decal") or item:IsA("Texture") then
-					item.Transparency = 1
-				elseif item:IsA("ParticleEmitter")
-					or item:IsA("Trail")
-					or item:IsA("Beam")
-					or item:IsA("Fire")
-					or item:IsA("Sparkles")
-					or item:IsA("Smoke") then
-					item.Enabled = false
-				end
-			end)
+		if not handleObjectRealtime(item) then
+			enqueueObject(item)
 		end
 	end
 end
 
 local function optimizeLightingAndTerrain()
-	local Lighting = game:GetService("Lighting")
-	local Terrain = Workspace.Terrain
+	pcall(function()
+		local renderSettings = settings().Rendering
+		renderSettings.QualityLevel = Enum.QualityLevel.Level01
+		pcall(function()
+			renderSettings.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
+		end)
+	end)
 
 	pcall(function()
-		-- Qualidade gráfica mínima (se suportado pelo cliente)
-		pcall(function()
-			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-		end)
-
-		-- 1. Otimizar Iluminação e Sombras
 		Lighting.GlobalShadows = false
+		Lighting.FogStart = 9e9
 		Lighting.FogEnd = 9e9
 		Lighting.ShadowSoftness = 0
 		Lighting.EnvironmentDiffuseScale = 0
 		Lighting.EnvironmentSpecularScale = 0
 		Lighting.Brightness = 1
 
-		-- Desativar efeitos de pós-processamento na iluminação
-		for _, effect in ipairs(Lighting:GetChildren()) do
-			if effect:IsA("PostEffect")
-				or effect:IsA("BlurEffect")
-				or effect:IsA("SunRaysEffect")
-				or effect:IsA("ColorCorrectionEffect")
-				or effect:IsA("BloomEffect")
-				or effect:IsA("DepthOfFieldEffect") then
-				pcall(function()
-					effect.Enabled = false
-				end)
-			elseif effect:IsA("Atmosphere") then
-				pcall(function()
-					effect.Density = 0
-				end)
-			end
+		for _, effect in ipairs(Lighting:GetDescendants()) do
+			handleObjectRealtime(effect)
 		end
+	end)
 
-		-- 2. Otimizar Água e Terreno
-		Terrain.WaterWaveSize = 0
-		Terrain.WaterWaveSpeed = 0
-		Terrain.WaterReflectance = 0
-		Terrain.WaterTransparency = 0
-		Terrain.Decoration = false
+	pcall(function()
+		local Terrain = Workspace.Terrain
+		if Terrain then
+			Terrain.WaterWaveSize = 0
+			Terrain.WaterWaveSpeed = 0
+			Terrain.WaterReflectance = 0
+			Terrain.WaterTransparency = 0
+			Terrain.Decoration = false
+		end
 	end)
 end
 
-LogicActions.AntiLag = function()
-	if State.Toggles.AntiLag then
-		optimizeLightingAndTerrain()
+local function disconnectAntiLag()
+	for _, conn in ipairs(antiLagConns) do
+		if conn and conn.Connected then
+			conn:Disconnect()
+		end
+	end
+	antiLagConns = {}
+	resetAntiLagQueue()
+end
 
-		-- 1. Varrer o mapa em lotes para não congelar a tela ao ativar
-		task.spawn(function()
-			local descendants = Workspace:GetDescendants()
-			for i, obj in ipairs(descendants) do
-				if not State.Toggles.AntiLag then break end
-				simplifyObject(obj)
-				if i % 200 == 0 then
-					task.wait()
+local function hookRealtimeContainer(container)
+	if not container then return end
+	table.insert(antiLagConns, container.DescendantAdded:Connect(function(obj)
+		if not State.Toggles.AntiLag then return end
+		-- Efeitos, luzes, texturas e acessórios morrem instantaneamente em tempo real
+		if not handleObjectRealtime(obj) then
+			-- Partes/meshes vão para a fila de 2ms/frame para nunca congelar em ondas pesadas
+			if obj:IsA("BasePart") then
+				enqueueObject(obj)
+			end
+		end
+	end))
+end
+
+LogicActions.AntiLag = function()
+	antiLagSessionId += 1
+	local currentSession = antiLagSessionId
+
+	disconnectAntiLag()
+
+	if not State.Toggles.AntiLag then
+		return
+	end
+
+	optimizeLightingAndTerrain()
+
+	-- 1. Interceptação em tempo real no Workspace, Lighting e Câmera (efeitos de tela/skills)
+	hookRealtimeContainer(Workspace)
+	hookRealtimeContainer(Lighting)
+	if Workspace.CurrentCamera then
+		hookRealtimeContainer(Workspace.CurrentCamera)
+	end
+
+	-- Limpeza imediata quando qualquer jogador nasce/respawna
+	local function hookPlayer(plr)
+		table.insert(antiLagConns, plr.CharacterAdded:Connect(function(char)
+			if not State.Toggles.AntiLag then return end
+			task.defer(function()
+				if State.Toggles.AntiLag and char and char.Parent then
+					queueCharacterClean(char)
+				end
+			end)
+		end))
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		hookPlayer(plr)
+		if plr.Character then
+			queueCharacterClean(plr.Character)
+		end
+	end
+
+	table.insert(antiLagConns, Players.PlayerAdded:Connect(function(plr)
+		if State.Toggles.AntiLag then
+			hookPlayer(plr)
+		end
+	end))
+
+	-- 2. Processador da fila com orçamento de 2ms por frame (mantém FPS alto e 100% sincronizado)
+	table.insert(antiLagConns, RunService.Heartbeat:Connect(function()
+		if not State.Toggles.AntiLag then return end
+		if queueHead > queueTail then return end
+
+		local startTime = os.clock()
+		while queueHead <= queueTail do
+			local obj = pendingQueue[queueHead]
+			pendingQueue[queueHead] = nil
+			queueHead += 1
+
+			if obj then
+				pendingSet[obj] = nil
+				if obj.Parent then
+					processObjectFull(obj)
 				end
 			end
-		end)
 
-		-- 2. Enfileira novos efeitos/partes sem processar pesado em tempo real
-		if not antiLagConn then
-			antiLagConn = Workspace.DescendantAdded:Connect(function(obj)
-				if not State.Toggles.AntiLag then return end
-				if not pendingSet[obj] then
-					pendingSet[obj] = true
-					table.insert(pendingObjects, obj)
+			if (os.clock() - startTime) >= MAX_FRAME_BUDGET then
+				break
+			end
+		end
+
+		if queueHead > queueTail then
+			queueHead = 1
+			queueTail = 0
+		end
+	end))
+
+	-- 3. Varredura inicial do mapa respeitando o orçamento de 2ms por frame (não trava ao ativar)
+	task.spawn(function()
+		local descendants = Workspace:GetDescendants()
+		local startTime = os.clock()
+
+		for _, obj in ipairs(descendants) do
+			if not State.Toggles.AntiLag or antiLagSessionId ~= currentSession then
+				return
+			end
+
+			processObjectFull(obj)
+
+			if (os.clock() - startTime) >= MAX_FRAME_BUDGET then
+				RunService.Heartbeat:Wait()
+				startTime = os.clock()
+			end
+		end
+	end)
+
+	-- 4. Manutenção leve a cada 2s (reaplica iluminação/terreno e garante personagens limpos sem stutter)
+	task.spawn(function()
+		while State.Toggles.AntiLag and antiLagSessionId == currentSession do
+			task.wait(2)
+			if not State.Toggles.AntiLag or antiLagSessionId ~= currentSession then
+				break
+			end
+
+			optimizeLightingAndTerrain()
+
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr.Character then
+					queueCharacterClean(plr.Character)
 				end
-			end)
+			end
 		end
-
-		-- 3. A cada 2 segundos: limpa roupas/acessórios de todos e processa fila de efeitos
-		if not antiLagLoopRunning then
-			antiLagLoopRunning = true
-			task.spawn(function()
-				while State.Toggles.AntiLag do
-					-- Remove acessórios, roupas e aplica modo massinha em todos os jogadores
-					for _, plr in ipairs(Players:GetPlayers()) do
-						if plr.Character then
-							cleanCharacter(plr.Character)
-						end
-					end
-
-					-- Processa novos efeitos acumulados em lotes leves
-					if #pendingObjects > 0 then
-						local batch = pendingObjects
-						pendingObjects = {}
-						pendingSet = {}
-
-						for i, obj in ipairs(batch) do
-							if not State.Toggles.AntiLag then break end
-							simplifyObject(obj)
-							if i % 150 == 0 then
-								task.wait()
-							end
-						end
-					end
-
-					task.wait(2)
-				end
-				antiLagLoopRunning = false
-			end)
-		end
-	else
-		if antiLagConn then
-			antiLagConn:Disconnect()
-			antiLagConn = nil
-		end
-		pendingObjects = {}
-		pendingSet = {}
-	end
+	end)
 end
 
 -- ============================================================
@@ -329,63 +515,266 @@ LogicActions.AutoInteract = function()
 end
 
 -- ============================================================
--- [ LÓGICA: ESP PLAYER ]
+-- [ LÓGICA: ESP PLAYER (ANTI-INVISÍVEL + QUALQUER DISTÂNCIA) ]
 -- ============================================================
-local espHighlights = {}
-local espConn = nil
+local ESP_COLOR_NORMAL = Color3.fromRGB(255, 45, 75)
+local ESP_COLOR_INVIS = Color3.fromRGB(255, 230, 0)
+local ESP_DEFAULT_BOX_SIZE = Vector3.new(4, 5.5, 2)
 
-local function clearESPHighlights()
-	for _, h in ipairs(espHighlights) do
-		pcall(function() h:Destroy() end)
+local espEntries = {}
+local espFolder = nil
+local espConns = {}
+local espLastTick = 0
+
+local function getESPFolder()
+	if espFolder and espFolder.Parent then
+		return espFolder
 	end
-	espHighlights = {}
+
+	local parent = (screenGui and screenGui.Parent and screenGui)
+		or CoreGui:FindFirstChild("RobloxGui")
+		or player:FindFirstChildOfClass("PlayerGui")
+	if not parent then return nil end
+
+	local existing = parent:FindFirstChild("_matueESP_Folder")
+	if existing then
+		existing:Destroy()
+	end
+
+	local folder = Instance.new("Folder")
+	folder.Name = "_matueESP_Folder"
+	folder.Parent = parent
+	espFolder = folder
+	return folder
 end
 
-local function applyESPToPlayer(plr)
-	if plr == player then return end
-	local char = plr.Character
-	if not char then return end
-	if char:FindFirstChild("_matueESP") then return end
+local function destroyESPEntry(plr)
+	local entry = espEntries[plr]
+	if not entry then return end
+	espEntries[plr] = nil
 
+	pcall(function() if entry.highlight then entry.highlight:Destroy() end end)
+	pcall(function() if entry.box then entry.box:Destroy() end end)
+	pcall(function() if entry.billboard then entry.billboard:Destroy() end end)
+end
+
+local function clearESPHighlights()
+	for _, conn in ipairs(espConns) do
+		if conn and conn.Connected then
+			conn:Disconnect()
+		end
+	end
+	espConns = {}
+
+	for plr, _ in pairs(espEntries) do
+		destroyESPEntry(plr)
+	end
+	espEntries = {}
+
+	if espFolder then
+		pcall(function() espFolder:Destroy() end)
+		espFolder = nil
+	end
+end
+
+local function getCharacterAnchor(char)
+	if not char or not char.Parent then return nil end
+	local anchor = char:FindFirstChild("HumanoidRootPart")
+		or char.PrimaryPart
+		or char:FindFirstChild("UpperTorso")
+		or char:FindFirstChild("Torso")
+		or char:FindFirstChild("Head")
+	if anchor and anchor:IsA("BasePart") then
+		return anchor
+	end
+	return char:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function isCharacterInvisible(char)
+	local hasBodyPart = false
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
+			hasBodyPart = true
+			if desc.Transparency < 0.9 and desc.LocalTransparencyModifier < 0.9 then
+				return false
+			end
+		end
+	end
+	-- Se todas as partes do corpo estão transparentes (ou removidas sobrando só o root), está invisível
+	return true
+end
+
+local function getOrCreateESPEntry(plr)
+	local folder = getESPFolder()
+	if not folder then return nil end
+
+	local entry = espEntries[plr]
+	if entry
+		and entry.box and entry.box.Parent
+		and entry.billboard and entry.billboard.Parent
+		and entry.highlight and entry.highlight.Parent then
+		return entry
+	end
+
+	destroyESPEntry(plr)
+
+	-- Camada 1: Highlight (contorno nítido quando visível)
 	local h = Instance.new("Highlight")
 	h.Name = "_matueESP"
-	h.FillColor = Color3.fromRGB(255, 0, 0)
+	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	h.FillColor = ESP_COLOR_NORMAL
 	h.OutlineColor = Color3.fromRGB(255, 255, 255)
-	h.FillTransparency = 0.5
+	h.FillTransparency = 0.55
 	h.OutlineTransparency = 0
-	h.Adornee = char
-	h.Parent = char
-	table.insert(espHighlights, h)
+	h.Enabled = false
+	h.Parent = folder
+
+	-- Camada 2: BoxHandleAdornment (renderiza mesmo com Transparency = 1 / invisível, sem limite de 31)
+	local box = Instance.new("BoxHandleAdornment")
+	box.Name = "_matueESP"
+	box.AlwaysOnTop = true
+	box.ZIndex = 10
+	box.Size = ESP_DEFAULT_BOX_SIZE
+	box.Color3 = ESP_COLOR_NORMAL
+	box.Transparency = 0.55
+	box.Visible = false
+	box.Parent = folder
+
+	-- Camada 3: BillboardGui (nome, distância e aviso [INVISÍVEL] a qualquer distância)
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "_matueESP"
+	bb.AlwaysOnTop = true
+	bb.MaxDistance = math.huge
+	bb.Size = UDim2.fromOffset(160, 40)
+	bb.StudsOffset = Vector3.new(0, 3.5, 0)
+	bb.ResetOnSpawn = false
+	bb.Enabled = false
+	bb.Parent = folder
+
+	local label = Instance.new("TextLabel")
+	label.Name = "_matueESP"
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 12
+	label.TextColor3 = Color3.fromRGB(255, 255, 255)
+	label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	label.TextStrokeTransparency = 0
+	label.TextWrapped = false
+	label.Parent = bb
+
+	entry = {
+		highlight = h,
+		box = box,
+		billboard = bb,
+		label = label
+	}
+	espEntries[plr] = entry
+	return entry
+end
+
+local function updateESPForPlayer(plr, refPos)
+	if plr == player then return end
+
+	local char = plr.Character
+	local anchor = getCharacterAnchor(char)
+
+	if not char or not anchor then
+		local existing = espEntries[plr]
+		if existing then
+			existing.highlight.Adornee = nil
+			existing.highlight.Enabled = false
+			existing.box.Adornee = nil
+			existing.box.Visible = false
+			existing.billboard.Adornee = nil
+			existing.billboard.Enabled = false
+		end
+		return
+	end
+
+	local entry = getOrCreateESPEntry(plr)
+	if not entry then return end
+
+	local invis = isCharacterInvisible(char)
+	local color = invis and ESP_COLOR_INVIS or ESP_COLOR_NORMAL
+
+	-- Atualiza Highlight
+	if entry.highlight.Adornee ~= char then
+		entry.highlight.Adornee = char
+	end
+	entry.highlight.FillColor = color
+	entry.highlight.Enabled = not invis
+
+	-- Atualiza Caixa 3D (garante visualização total mesmo invisível e sem limite de Highlight)
+	if entry.box.Adornee ~= anchor then
+		entry.box.Adornee = anchor
+	end
+	entry.box.Color3 = color
+	entry.box.Transparency = invis and 0.25 or 0.65
+	entry.box.Visible = true
+
+	-- Atualiza Tag de Distância e Status (qualquer distância)
+	if entry.billboard.Adornee ~= anchor then
+		entry.billboard.Adornee = anchor
+	end
+	entry.billboard.Enabled = true
+
+	local distText = ""
+	if refPos then
+		local dist = math.floor((anchor.Position - refPos).Magnitude)
+		distText = " [" .. tostring(dist) .. "s]"
+	end
+
+	local nameText = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
+	if invis then
+		entry.label.Text = "[INVISÍVEL]\n" .. nameText .. distText
+		entry.label.TextColor3 = ESP_COLOR_INVIS
+	else
+		entry.label.Text = nameText .. distText
+		entry.label.TextColor3 = Color3.fromRGB(255, 255, 255)
+	end
+end
+
+local function refreshAllESP()
+	if not State.Toggles.ESP then return end
+
+	local refPos = nil
+	local myChar = player.Character
+	local myAnchor = getCharacterAnchor(myChar)
+	if myAnchor then
+		refPos = myAnchor.Position
+	elseif Workspace.CurrentCamera then
+		refPos = Workspace.CurrentCamera.CFrame.Position
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player then
+			pcall(updateESPForPlayer, plr, refPos)
+		end
+	end
 end
 
 LogicActions.ESP = function()
-	if State.Toggles.ESP then
-		clearESPHighlights()
-		for _, plr in ipairs(Players:GetPlayers()) do
-			pcall(function() applyESPToPlayer(plr) end)
-		end
+	clearESPHighlights()
 
-		if espConn then espConn:Disconnect() end
-		espConn = RunService.Heartbeat:Connect(function()
-			if not State.Toggles.ESP then return end
-			for _, plr in ipairs(Players:GetPlayers()) do
-				if plr ~= player then
-					pcall(function()
-						local char = plr.Character
-						if char and not char:FindFirstChild("_matueESP") then
-							applyESPToPlayer(plr)
-						end
-					end)
-				end
-			end
-		end)
-	else
-		if espConn then
-			espConn:Disconnect()
-			espConn = nil
-		end
-		clearESPHighlights()
+	if not State.Toggles.ESP then
+		return
 	end
+
+	espLastTick = 0
+	refreshAllESP()
+
+	table.insert(espConns, Players.PlayerRemoving:Connect(function(plr)
+		destroyESPEntry(plr)
+	end))
+
+	table.insert(espConns, RunService.Heartbeat:Connect(function()
+		if not State.Toggles.ESP then return end
+		local now = os.clock()
+		if (now - espLastTick) < 0.1 then return end
+		espLastTick = now
+		refreshAllESP()
+	end))
 end
 
 -- ============================================================
@@ -515,7 +904,7 @@ if uiParent:FindFirstChild("MatueMiniHub") then
 	uiParent.MatueMiniHub:Destroy()
 end
 
-local screenGui = Instance.new("ScreenGui")
+screenGui = Instance.new("ScreenGui")
 screenGui.Name = "MatueMiniHub"
 screenGui.ResetOnSpawn = false
 screenGui.Parent = uiParent
