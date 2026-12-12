@@ -31,9 +31,18 @@ local GlobalConnections = {}
 local isAlive = true
 
 -- ============================================================
--- [ TEMA VISUAL PREMIUM ROXO + TEXTURA STUDS ]
+-- [ TEMA VISUAL PREMIUM ROXO + TEXTURA STUDS EQUILIBRADA ]
 -- ============================================================
 local STUDS_ASSET_ID = "rbxassetid://18878365966"
+
+local StudsScale = {
+	Background = UDim2.fromOffset(42, 42),   -- Fundo da interface
+	TopBar = UDim2.fromOffset(56, 56),       -- Barra superior (menos quadradinhos)
+	CardButton = UDim2.fromOffset(64, 64),   -- Botões/cards das opções (bem limpo, menos quadradinhos)
+	ActionButton = UDim2.fromOffset(52, 52), -- Botões menores (-, X, Keybind, Remover, Input, Badge)
+	SwitchPill = UDim2.fromOffset(48, 48),   -- Pílula do switch ON/OFF
+	MiniPill = UDim2.fromOffset(56, 56)      -- Botão flutuante quando minimizado
+}
 
 local Theme = {
 	Background = Color3.fromRGB(15, 10, 20),
@@ -58,7 +67,8 @@ local Anim = {
 	Pulse = TweenInfo.new(0.95, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
 }
 
-local function ApplyStuds(parent, tileSize, transparency, tintColor, cornerRadius)
+-- Aplica textura Studs alinhada ao UICorner e com degradê suave opcional para não poluir textos
+local function ApplyStuds(parent, tileSize, transparency, tintColor, cornerRadius, softFadeMode)
 	local studs = Instance.new("ImageLabel")
 	studs.Name = "StudsTexture"
 	studs.Size = UDim2.fromScale(1, 1)
@@ -67,9 +77,9 @@ local function ApplyStuds(parent, tileSize, transparency, tintColor, cornerRadiu
 	studs.BorderSizePixel = 0
 	studs.Image = STUDS_ASSET_ID
 	studs.ScaleType = Enum.ScaleType.Tile
-	studs.TileSize = tileSize or UDim2.fromOffset(30, 30)
+	studs.TileSize = tileSize or StudsScale.CardButton
 	studs.ImageColor3 = tintColor or Color3.fromRGB(255, 255, 255)
-	studs.ImageTransparency = transparency or 0.85
+	studs.ImageTransparency = transparency or 0.84
 	studs.Active = false
 	studs.Selectable = false
 	studs.ZIndex = parent.ZIndex
@@ -85,6 +95,24 @@ local function ApplyStuds(parent, tileSize, transparency, tintColor, cornerRadiu
 	if r and r > 0 then
 		local c = Instance.new("UICorner", studs)
 		c.CornerRadius = UDim.new(0, r)
+	end
+
+	if softFadeMode == "horizontal" then
+		-- Mais suave atrás do texto (esquerda) e mais nítido na área do botão/switch (direita)
+		local grad = Instance.new("UIGradient", studs)
+		grad.Rotation = 0
+		grad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.35),
+			NumberSequenceKeypoint.new(0.55, 0.12),
+			NumberSequenceKeypoint.new(1, 0)
+		})
+	elseif softFadeMode == "vertical" then
+		local grad = Instance.new("UIGradient", studs)
+		grad.Rotation = 90
+		grad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.08),
+			NumberSequenceKeypoint.new(1, 0.32)
+		})
 	end
 
 	return studs
@@ -1122,7 +1150,7 @@ do
 end
 
 -- ============================================================
--- [ INTERFACE MATUE MINI (STUDS + ANIMAÇÕES DINÂMICAS) ]
+-- [ INTERFACE MATUE MINI (STUDS EQUILIBRADO + ANIMAÇÕES) ]
 -- ============================================================
 local uiParent
 do
@@ -1146,7 +1174,7 @@ screenGui.DisplayOrder = 1000
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = uiParent
 
--- Janela Principal
+-- Janela Principal (fundo com studs sutis 42x42)
 mainFrame = Instance.new("Frame", screenGui)
 mainFrame.Name = "MainFrame"
 mainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1158,7 +1186,7 @@ mainFrame.Active = true
 mainFrame.ClipsDescendants = true
 mainFrame.ZIndex = 1
 Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
-ApplyStuds(mainFrame, UDim2.fromOffset(40, 40), 0.88, Theme.Primary, 12)
+ApplyStuds(mainFrame, StudsScale.Background, 0.90, Theme.Primary, 12, "vertical")
 
 local mainScale = Instance.new("UIScale", mainFrame)
 mainScale.Scale = 0.82
@@ -1167,18 +1195,18 @@ local mainStroke = Instance.new("UIStroke", mainFrame)
 mainStroke.Color = Theme.Border
 mainStroke.Thickness = 1.6
 
--- Barra Superior
+-- Barra Superior (studs maiores 56x56 e suaves)
 local topBar = Instance.new("Frame", mainFrame)
 topBar.Name = "TopBar"
 topBar.Size = UDim2.new(1, 0, 0, 46)
 topBar.BackgroundColor3 = Theme.Surface
-topBar.BackgroundTransparency = 0.25
+topBar.BackgroundTransparency = 0.22
 topBar.BorderSizePixel = 0
 topBar.Active = true
 topBar.ClipsDescendants = true
 topBar.ZIndex = 2
 Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 12)
-ApplyStuds(topBar, UDim2.fromOffset(30, 30), 0.84, Theme.PrimaryBright, 12)
+ApplyStuds(topBar, StudsScale.TopBar, 0.86, Theme.PrimaryBright, 12, "horizontal")
 
 local statusDot = Instance.new("Frame", topBar)
 statusDot.Size = UDim2.fromOffset(8, 8)
@@ -1186,12 +1214,12 @@ statusDot.AnchorPoint = Vector2.new(0, 0.5)
 statusDot.Position = UDim2.new(0, 14, 0.5, 0)
 statusDot.BackgroundColor3 = Theme.PrimaryBright
 statusDot.BorderSizePixel = 0
-statusDot.ZIndex = 4
+statusDot.ZIndex = 5
 Instance.new("UICorner", statusDot).CornerRadius = UDim.new(1, 0)
 TweenService:Create(statusDot, Anim.Pulse, { BackgroundTransparency = 0.55 }):Play()
 
 local titleLabel = Instance.new("TextLabel", topBar)
-titleLabel.Size = UDim2.new(0, 118, 1, 0)
+titleLabel.Size = UDim2.new(0, 110, 1, 0)
 titleLabel.Position = UDim2.new(0, 28, 0, 0)
 titleLabel.BackgroundTransparency = 1
 titleLabel.Font = Enum.Font.GothamBlack
@@ -1199,35 +1227,41 @@ titleLabel.TextSize = 15
 titleLabel.TextColor3 = Theme.PrimaryBright
 titleLabel.Text = "MATUE MINI"
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-titleLabel.ZIndex = 4
+titleLabel.ZIndex = 5
 
-local activeBadge = Instance.new("TextLabel", topBar)
-activeBadge.Size = UDim2.new(0, 52, 0, 18)
-activeBadge.AnchorPoint = Vector2.new(0, 0.5)
-activeBadge.Position = UDim2.new(0, 134, 0.5, 0)
-activeBadge.BackgroundColor3 = Theme.PrimaryDark
-activeBadge.BackgroundTransparency = 0.25
-activeBadge.BorderSizePixel = 0
-activeBadge.Font = Enum.Font.GothamBold
-activeBadge.TextSize = 10
-activeBadge.TextColor3 = Theme.Text
-activeBadge.Text = "0 ON"
-activeBadge.ZIndex = 4
-Instance.new("UICorner", activeBadge).CornerRadius = UDim.new(1, 0)
-local activeBadgeStroke = Instance.new("UIStroke", activeBadge)
+-- Badge contador de ativos com textura Studs limpa (texto acima da textura)
+local activeBadgeFrame = Instance.new("Frame", topBar)
+activeBadgeFrame.Size = UDim2.new(0, 50, 0, 18)
+activeBadgeFrame.AnchorPoint = Vector2.new(0, 0.5)
+activeBadgeFrame.Position = UDim2.new(0, 134, 0.5, 0)
+activeBadgeFrame.BackgroundColor3 = Theme.PrimaryDark
+activeBadgeFrame.BackgroundTransparency = 0.25
+activeBadgeFrame.BorderSizePixel = 0
+activeBadgeFrame.ClipsDescendants = true
+activeBadgeFrame.ZIndex = 4
+Instance.new("UICorner", activeBadgeFrame).CornerRadius = UDim.new(1, 0)
+ApplyStuds(activeBadgeFrame, StudsScale.ActionButton, 0.82, Color3.fromRGB(255, 255, 255), 9)
+
+local activeBadgeStroke = Instance.new("UIStroke", activeBadgeFrame)
 activeBadgeStroke.Color = Theme.Primary
 activeBadgeStroke.Thickness = 1
 activeBadgeStroke.Transparency = 0.4
+
+local activeBadgeLabel = Instance.new("TextLabel", activeBadgeFrame)
+activeBadgeLabel.Size = UDim2.fromScale(1, 1)
+activeBadgeLabel.BackgroundTransparency = 1
+activeBadgeLabel.Font = Enum.Font.GothamBold
+activeBadgeLabel.TextSize = 10
+activeBadgeLabel.TextColor3 = Theme.Text
+activeBadgeLabel.Text = "0 ON"
+activeBadgeLabel.ZIndex = 6
 
 local function createTopButton(text, xOffset, textColor, hoverColor, tintStuds)
 	local btn = Instance.new("TextButton", topBar)
 	btn.Size = UDim2.new(0, 26, 0, 26)
 	btn.Position = UDim2.new(1, xOffset, 0.5, -13)
 	btn.BackgroundColor3 = Theme.Surface
-	btn.TextColor3 = textColor
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 14
-	btn.Text = text
+	btn.Text = ""
 	btn.AutoButtonColor = false
 	btn.ClipsDescendants = true
 	btn.ZIndex = 4
@@ -1240,19 +1274,30 @@ local function createTopButton(text, xOffset, textColor, hoverColor, tintStuds)
 	local btnScale = Instance.new("UIScale", btn)
 	btnScale.Scale = 1
 
-	ApplyStuds(btn, UDim2.fromOffset(22, 22), 0.78, tintStuds, 7)
+	local btnStuds = ApplyStuds(btn, StudsScale.ActionButton, 0.78, tintStuds, 7)
 	local playSheen = CreateSheen(btn, 5)
+
+	local caption = Instance.new("TextLabel", btn)
+	caption.Size = UDim2.fromScale(1, 1)
+	caption.BackgroundTransparency = 1
+	caption.Font = Enum.Font.GothamBold
+	caption.TextSize = 14
+	caption.TextColor3 = textColor
+	caption.Text = text
+	caption.ZIndex = 6
 
 	btn.MouseEnter:Connect(function()
 		TweenService:Create(btn, Anim.Fast, { BackgroundColor3 = hoverColor }):Play()
 		TweenService:Create(btnStroke, Anim.Fast, { Color = textColor }):Play()
 		TweenService:Create(btnScale, Anim.Fast, { Scale = 1.07 }):Play()
+		TweenService:Create(btnStuds, Anim.Fast, { ImageTransparency = 0.68 }):Play()
 		playSheen()
 	end)
 	btn.MouseLeave:Connect(function()
 		TweenService:Create(btn, Anim.Fast, { BackgroundColor3 = Theme.Surface }):Play()
 		TweenService:Create(btnStroke, Anim.Fast, { Color = Theme.Border }):Play()
 		TweenService:Create(btnScale, Anim.Fast, { Scale = 1 }):Play()
+		TweenService:Create(btnStuds, Anim.Fast, { ImageTransparency = 0.78 }):Play()
 	end)
 	btn.MouseButton1Down:Connect(function()
 		TweenService:Create(btnScale, Anim.Fast, { Scale = 0.90 }):Play()
@@ -1305,7 +1350,7 @@ local miniPill = Instance.new("TextButton", screenGui)
 miniPill.Name = "MatueMiniLauncher"
 miniPill.AnchorPoint = Vector2.new(0.5, 0)
 miniPill.Position = UDim2.new(0.5, 0, 0, 16)
-miniPill.Size = UDim2.fromOffset(132, 34)
+miniPill.Size = UDim2.fromOffset(136, 34)
 miniPill.BackgroundColor3 = Theme.Surface
 miniPill.BorderSizePixel = 0
 miniPill.Text = ""
@@ -1323,7 +1368,7 @@ local pillStroke = Instance.new("UIStroke", miniPill)
 pillStroke.Color = Theme.Primary
 pillStroke.Thickness = 1.6
 
-local pillStuds = ApplyStuds(miniPill, UDim2.fromOffset(24, 24), 0.76, Theme.PrimaryBright, 17)
+local pillStuds = ApplyStuds(miniPill, StudsScale.MiniPill, 0.78, Theme.PrimaryBright, 17, "horizontal")
 local playPillSheen = CreateSheen(miniPill, 51)
 
 local pillDot = Instance.new("Frame", miniPill)
@@ -1332,7 +1377,7 @@ pillDot.AnchorPoint = Vector2.new(0, 0.5)
 pillDot.Position = UDim2.new(0, 12, 0.5, 0)
 pillDot.BackgroundColor3 = Theme.PrimaryBright
 pillDot.BorderSizePixel = 0
-pillDot.ZIndex = 52
+pillDot.ZIndex = 53
 Instance.new("UICorner", pillDot).CornerRadius = UDim.new(1, 0)
 TweenService:Create(pillDot, Anim.Pulse, { BackgroundTransparency = 0.6 }):Play()
 
@@ -1345,7 +1390,7 @@ pillLabel.TextSize = 11
 pillLabel.TextColor3 = Theme.Text
 pillLabel.Text = "MATUE MINI"
 pillLabel.TextXAlignment = Enum.TextXAlignment.Left
-pillLabel.ZIndex = 52
+pillLabel.ZIndex = 53
 
 local pillArrow = Instance.new("TextLabel", miniPill)
 pillArrow.Size = UDim2.fromOffset(16, 16)
@@ -1356,12 +1401,12 @@ pillArrow.Font = Enum.Font.GothamBold
 pillArrow.TextSize = 12
 pillArrow.TextColor3 = Theme.PrimaryBright
 pillArrow.Text = "+"
-pillArrow.ZIndex = 52
+pillArrow.ZIndex = 53
 
 updateActiveCountUI = function()
 	local count = getActiveToggleCount()
-	activeBadge.Text = tostring(count) .. " ON"
-	TweenService:Create(activeBadge, Anim.Fast, {
+	activeBadgeLabel.Text = tostring(count) .. " ON"
+	TweenService:Create(activeBadgeFrame, Anim.Fast, {
 		BackgroundColor3 = count > 0 and Theme.Primary or Theme.PrimaryDark,
 		BackgroundTransparency = count > 0 and 0.1 or 0.35
 	}):Play()
@@ -1379,14 +1424,14 @@ end
 miniPill.MouseEnter:Connect(function()
 	TweenService:Create(miniPill, Anim.Fast, { BackgroundColor3 = Theme.SurfaceHover }):Play()
 	TweenService:Create(pillScale, Anim.Bounce, { Scale = 1.07 }):Play()
-	TweenService:Create(pillStuds, Anim.Fast, { ImageTransparency = 0.66 }):Play()
+	TweenService:Create(pillStuds, Anim.Fast, { ImageTransparency = 0.68 }):Play()
 	playPillSheen()
 end)
 
 miniPill.MouseLeave:Connect(function()
 	TweenService:Create(miniPill, Anim.Fast, { BackgroundColor3 = Theme.Surface }):Play()
 	TweenService:Create(pillScale, Anim.Smooth, { Scale = 1 }):Play()
-	TweenService:Create(pillStuds, Anim.Fast, { ImageTransparency = 0.76 }):Play()
+	TweenService:Create(pillStuds, Anim.Fast, { ImageTransparency = 0.78 }):Play()
 end)
 
 -- Controle de Minimizar / Restaurar com animações fluidas
@@ -1547,7 +1592,7 @@ ENV.MATUE_HUB_SHUTDOWN = shutdownAll
 closeBtn.Activated:Connect(shutdownAll)
 
 -- ============================================================
--- [ COMPONENTES REUTILIZÁVEIS COM STUDS E ANIMAÇÕES DINÂMICAS ]
+-- [ COMPONENTES REUTILIZÁVEIS COM STUDS LIMPOS & BEM ALINHADOS ]
 -- ============================================================
 local function CreateMiniToggle(titleText, stateKey, order)
 	local frame = Instance.new("Frame", miniPage)
@@ -1559,7 +1604,8 @@ local function CreateMiniToggle(titleText, stateKey, order)
 	frame.ZIndex = 3
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 9)
 
-	local frameStuds = ApplyStuds(frame, UDim2.fromOffset(28, 28), 0.86, Theme.Primary, 9)
+	-- Studs maiores (64x64) com degradê horizontal suave: menos quadradinhos e no lugar certo
+	local frameStuds = ApplyStuds(frame, StudsScale.CardButton, 0.84, Theme.PrimaryBright, 9, "horizontal")
 	local playSheen = CreateSheen(frame, 4)
 
 	local fStroke = Instance.new("UIStroke", frame)
@@ -1594,7 +1640,7 @@ local function CreateMiniToggle(titleText, stateKey, order)
 	pill.ClipsDescendants = true
 	pill.ZIndex = 5
 	Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
-	ApplyStuds(pill, UDim2.fromOffset(18, 18), 0.80, Color3.fromRGB(255, 255, 255), 11)
+	local pillTex = ApplyStuds(pill, StudsScale.SwitchPill, 0.82, Color3.fromRGB(255, 255, 255), 11)
 
 	local dot = Instance.new("Frame", pill)
 	dot.Size = UDim2.new(0, 16, 0, 16)
@@ -1619,7 +1665,8 @@ local function CreateMiniToggle(titleText, stateKey, order)
 			title.TextColor3 = isActive and Theme.PrimaryBright or Theme.Text
 			title.Position = isActive and UDim2.new(0, 17, 0, 0) or UDim2.new(0, 14, 0, 0)
 			accentBar.Size = isActive and UDim2.new(0, 3, 0, 22) or UDim2.new(0, 3, 0, 0)
-			frameStuds.ImageTransparency = isActive and 0.77 or 0.86
+			frameStuds.ImageTransparency = isActive and 0.75 or 0.84
+			pillTex.ImageTransparency = isActive and 0.72 or 0.84
 			return
 		end
 
@@ -1629,14 +1676,16 @@ local function CreateMiniToggle(titleText, stateKey, order)
 			TweenService:Create(fStroke, Anim.Smooth, { Color = Theme.PrimaryBright }):Play()
 			TweenService:Create(title, Anim.Smooth, { TextColor3 = Theme.PrimaryBright, Position = UDim2.new(0, 17, 0, 0) }):Play()
 			TweenService:Create(accentBar, Anim.Bounce, { Size = UDim2.new(0, 3, 0, 22) }):Play()
-			TweenService:Create(frameStuds, Anim.Smooth, { ImageTransparency = 0.77 }):Play()
+			TweenService:Create(frameStuds, Anim.Smooth, { ImageTransparency = 0.75 }):Play()
+			TweenService:Create(pillTex, Anim.Smooth, { ImageTransparency = 0.72 }):Play()
 		else
 			TweenService:Create(pill, Anim.Smooth, { BackgroundColor3 = Theme.Background }):Play()
 			TweenService:Create(dot, Anim.Bounce, { Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = Theme.TextMuted }):Play()
 			TweenService:Create(fStroke, Anim.Smooth, { Color = Theme.Border }):Play()
 			TweenService:Create(title, Anim.Smooth, { TextColor3 = Theme.Text, Position = UDim2.new(0, 14, 0, 0) }):Play()
 			TweenService:Create(accentBar, Anim.Fast, { Size = UDim2.new(0, 3, 0, 0) }):Play()
-			TweenService:Create(frameStuds, Anim.Smooth, { ImageTransparency = 0.86 }):Play()
+			TweenService:Create(frameStuds, Anim.Smooth, { ImageTransparency = 0.84 }):Play()
+			TweenService:Create(pillTex, Anim.Smooth, { ImageTransparency = 0.84 }):Play()
 		end
 		playSheen()
 	end
@@ -1680,7 +1729,7 @@ local function CreateMiniInput(titleText, valueKey, order)
 	frame.ZIndex = 3
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 9)
 
-	ApplyStuds(frame, UDim2.fromOffset(28, 28), 0.86, Theme.Primary, 9)
+	ApplyStuds(frame, StudsScale.CardButton, 0.84, Theme.PrimaryBright, 9, "horizontal")
 	local playSheen = CreateSheen(frame, 4)
 
 	local fStroke = Instance.new("UIStroke", frame)
@@ -1698,23 +1747,32 @@ local function CreateMiniInput(titleText, valueKey, order)
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.ZIndex = 5
 
-	local input = Instance.new("TextBox", frame)
-	input.Size = UDim2.new(0, 62, 0, 24)
-	input.AnchorPoint = Vector2.new(1, 0.5)
-	input.Position = UDim2.new(1, -12, 0.5, 0)
-	input.BackgroundColor3 = Theme.Background
+	-- Container com Studs limpo atrás do TextBox para o número ficar sempre nítido
+	local inputWrap = Instance.new("Frame", frame)
+	inputWrap.Size = UDim2.new(0, 62, 0, 24)
+	inputWrap.AnchorPoint = Vector2.new(1, 0.5)
+	inputWrap.Position = UDim2.new(1, -12, 0.5, 0)
+	inputWrap.BackgroundColor3 = Theme.Background
+	inputWrap.BorderSizePixel = 0
+	inputWrap.ClipsDescendants = true
+	inputWrap.ZIndex = 5
+	Instance.new("UICorner", inputWrap).CornerRadius = UDim.new(0, 6)
+	ApplyStuds(inputWrap, StudsScale.ActionButton, 0.82, Theme.PrimaryBright, 6)
+
+	local inputStroke = Instance.new("UIStroke", inputWrap)
+	inputStroke.Color = Theme.Border
+	inputStroke.Thickness = 1
+
+	local input = Instance.new("TextBox", inputWrap)
+	input.Size = UDim2.fromScale(1, 1)
+	input.BackgroundTransparency = 1
 	input.BorderSizePixel = 0
 	input.Font = Enum.Font.GothamBold
 	input.TextSize = 12
 	input.TextColor3 = Theme.PrimaryBright
 	input.Text = tostring(State.Values[valueKey])
 	input.ClearTextOnFocus = false
-	input.ZIndex = 5
-	Instance.new("UICorner", input).CornerRadius = UDim.new(0, 6)
-
-	local inputStroke = Instance.new("UIStroke", input)
-	inputStroke.Color = Theme.Border
-	inputStroke.Thickness = 1
+	input.ZIndex = 6
 
 	input.Focused:Connect(function()
 		TweenService:Create(inputStroke, Anim.Fast, { Color = Theme.PrimaryBright }):Play()
@@ -1737,7 +1795,7 @@ local function CreateMiniInput(titleText, valueKey, order)
 	end)
 end
 
--- Componente de Keybind PC (Alterável + Botão X para remover quando houver tecla)
+-- Componente de Keybind PC (Alterável + Botão X condicional + Studs limpos)
 local KeybindRefreshers = {}
 
 local function CreateMiniKeybind(titleText, bindKey, order)
@@ -1750,7 +1808,7 @@ local function CreateMiniKeybind(titleText, bindKey, order)
 	frame.ZIndex = 3
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 9)
 
-	ApplyStuds(frame, UDim2.fromOffset(28, 28), 0.87, Theme.Primary, 9)
+	ApplyStuds(frame, StudsScale.CardButton, 0.85, Theme.PrimaryBright, 9, "horizontal")
 	local playSheen = CreateSheen(frame, 4)
 
 	local fStroke = Instance.new("UIStroke", frame)
@@ -1768,26 +1826,32 @@ local function CreateMiniKeybind(titleText, bindKey, order)
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.ZIndex = 5
 
-	-- Botão da Tecla (clica para alterar)
+	-- Botão da Tecla (texto separado acima da textura Studs)
 	local keyBtn = Instance.new("TextButton", frame)
 	keyBtn.Size = UDim2.new(0, 74, 0, 24)
 	keyBtn.AnchorPoint = Vector2.new(1, 0.5)
 	keyBtn.Position = UDim2.new(1, -40, 0.5, 0)
 	keyBtn.BackgroundColor3 = Theme.Background
 	keyBtn.BorderSizePixel = 0
-	keyBtn.Font = Enum.Font.GothamBold
-	keyBtn.TextSize = 11
-	keyBtn.TextColor3 = Theme.PrimaryBright
 	keyBtn.Text = ""
 	keyBtn.AutoButtonColor = false
 	keyBtn.ClipsDescendants = true
 	keyBtn.ZIndex = 5
 	Instance.new("UICorner", keyBtn).CornerRadius = UDim.new(0, 6)
-	ApplyStuds(keyBtn, UDim2.fromOffset(20, 20), 0.80, Theme.PrimaryBright, 6)
+	local keyStuds = ApplyStuds(keyBtn, StudsScale.ActionButton, 0.78, Theme.PrimaryBright, 6)
 
 	local keyStroke = Instance.new("UIStroke", keyBtn)
 	keyStroke.Color = Theme.Border
 	keyStroke.Thickness = 1
+
+	local keyCaption = Instance.new("TextLabel", keyBtn)
+	keyCaption.Size = UDim2.fromScale(1, 1)
+	keyCaption.BackgroundTransparency = 1
+	keyCaption.Font = Enum.Font.GothamBold
+	keyCaption.TextSize = 11
+	keyCaption.TextColor3 = Theme.PrimaryBright
+	keyCaption.Text = ""
+	keyCaption.ZIndex = 7
 
 	-- Botão Remover Keybind (só aparece quando há uma keybind definida)
 	local removeBtn = Instance.new("TextButton", frame)
@@ -1796,20 +1860,26 @@ local function CreateMiniKeybind(titleText, bindKey, order)
 	removeBtn.Position = UDim2.new(1, -10, 0.5, 0)
 	removeBtn.BackgroundColor3 = Theme.DangerDark
 	removeBtn.BorderSizePixel = 0
-	removeBtn.Font = Enum.Font.GothamBold
-	removeBtn.TextSize = 12
-	removeBtn.TextColor3 = Theme.Danger
-	removeBtn.Text = "X"
+	removeBtn.Text = ""
 	removeBtn.AutoButtonColor = false
 	removeBtn.ClipsDescendants = true
 	removeBtn.ZIndex = 5
 	Instance.new("UICorner", removeBtn).CornerRadius = UDim.new(0, 6)
-	ApplyStuds(removeBtn, UDim2.fromOffset(18, 18), 0.78, Theme.Danger, 6)
+	local removeStuds = ApplyStuds(removeBtn, StudsScale.ActionButton, 0.76, Theme.Danger, 6)
 
 	local removeStroke = Instance.new("UIStroke", removeBtn)
 	removeStroke.Color = Theme.Danger
 	removeStroke.Thickness = 1
 	removeStroke.Transparency = 0.35
+
+	local removeCaption = Instance.new("TextLabel", removeBtn)
+	removeCaption.Size = UDim2.fromScale(1, 1)
+	removeCaption.BackgroundTransparency = 1
+	removeCaption.Font = Enum.Font.GothamBold
+	removeCaption.TextSize = 12
+	removeCaption.TextColor3 = Theme.Danger
+	removeCaption.Text = "X"
+	removeCaption.ZIndex = 7
 
 	local function refreshVisual(instant)
 		local currentKey = State.Keybinds[bindKey]
@@ -1817,64 +1887,70 @@ local function CreateMiniKeybind(titleText, bindKey, order)
 		local hasKey = (currentKey ~= nil)
 
 		if listeningThis then
-			keyBtn.Text = "TECLA..."
+			keyCaption.Text = "TECLA..."
 			removeBtn.Visible = false
 			if instant then
 				keyBtn.Position = UDim2.new(1, -10, 0.5, 0)
 				keyBtn.Size = UDim2.new(0, 92, 0, 24)
 				keyBtn.BackgroundColor3 = Theme.PrimaryDark
-				keyBtn.TextColor3 = Theme.Text
+				keyCaption.TextColor3 = Theme.Text
 				keyStroke.Color = Theme.PrimaryBright
 				fStroke.Color = Theme.PrimaryBright
+				keyStuds.ImageTransparency = 0.72
 			else
 				TweenService:Create(keyBtn, Anim.Fast, {
 					Position = UDim2.new(1, -10, 0.5, 0),
 					Size = UDim2.new(0, 92, 0, 24),
-					BackgroundColor3 = Theme.PrimaryDark,
-					TextColor3 = Theme.Text
+					BackgroundColor3 = Theme.PrimaryDark
 				}):Play()
+				TweenService:Create(keyCaption, Anim.Fast, { TextColor3 = Theme.Text }):Play()
 				TweenService:Create(keyStroke, Anim.Fast, { Color = Theme.PrimaryBright }):Play()
 				TweenService:Create(fStroke, Anim.Fast, { Color = Theme.PrimaryBright }):Play()
+				TweenService:Create(keyStuds, Anim.Fast, { ImageTransparency = 0.72 }):Play()
 			end
 		elseif hasKey then
-			keyBtn.Text = FormatKeyCode(currentKey)
+			keyCaption.Text = FormatKeyCode(currentKey)
 			removeBtn.Visible = true
 			if instant then
 				keyBtn.Position = UDim2.new(1, -40, 0.5, 0)
 				keyBtn.Size = UDim2.new(0, 74, 0, 24)
 				keyBtn.BackgroundColor3 = Theme.Background
-				keyBtn.TextColor3 = Theme.PrimaryBright
+				keyCaption.TextColor3 = Theme.PrimaryBright
 				keyStroke.Color = Theme.Primary
 				fStroke.Color = Theme.Border
+				keyStuds.ImageTransparency = 0.78
 			else
 				TweenService:Create(keyBtn, Anim.Fast, {
 					Position = UDim2.new(1, -40, 0.5, 0),
 					Size = UDim2.new(0, 74, 0, 24),
-					BackgroundColor3 = Theme.Background,
-					TextColor3 = Theme.PrimaryBright
+					BackgroundColor3 = Theme.Background
 				}):Play()
+				TweenService:Create(keyCaption, Anim.Fast, { TextColor3 = Theme.PrimaryBright }):Play()
 				TweenService:Create(keyStroke, Anim.Fast, { Color = Theme.Primary }):Play()
 				TweenService:Create(fStroke, Anim.Fast, { Color = Theme.Border }):Play()
+				TweenService:Create(keyStuds, Anim.Fast, { ImageTransparency = 0.78 }):Play()
 			end
 		else
-			keyBtn.Text = "SEM TECLA"
+			keyCaption.Text = "SEM TECLA"
 			removeBtn.Visible = false
 			if instant then
 				keyBtn.Position = UDim2.new(1, -10, 0.5, 0)
 				keyBtn.Size = UDim2.new(0, 92, 0, 24)
 				keyBtn.BackgroundColor3 = Theme.Background
-				keyBtn.TextColor3 = Theme.TextMuted
+				keyCaption.TextColor3 = Theme.TextMuted
 				keyStroke.Color = Theme.Border
 				fStroke.Color = Theme.Border
+				keyStuds.ImageTransparency = 0.84
 			else
 				TweenService:Create(keyBtn, Anim.Fast, {
 					Position = UDim2.new(1, -10, 0.5, 0),
 					Size = UDim2.new(0, 92, 0, 24),
-					BackgroundColor3 = Theme.Background,
-					TextColor3 = Theme.TextMuted
+					BackgroundColor3 = Theme.Background
 				}):Play()
+				TweenService:Create(keyCaption, Anim.Fast, { TextColor3 = Theme.TextMuted }):Play()
 				TweenService:Create(keyStroke, Anim.Fast, { Color = Theme.Border }):Play()
 				TweenService:Create(fStroke, Anim.Fast, { Color = Theme.Border }):Play()
+				TweenService:Create(keyStuds, Anim.Fast, { ImageTransparency = 0.84 }):Play()
 			end
 		end
 	end
@@ -1907,19 +1983,25 @@ local function CreateMiniKeybind(titleText, bindKey, order)
 	keyBtn.MouseEnter:Connect(function()
 		if not (isListeningKeybind and listeningKeyName == bindKey) then
 			TweenService:Create(keyBtn, Anim.Fast, { BackgroundColor3 = Theme.SurfaceHover }):Play()
+			TweenService:Create(keyStuds, Anim.Fast, { ImageTransparency = 0.70 }):Play()
 		end
 	end)
 	keyBtn.MouseLeave:Connect(function()
 		if not (isListeningKeybind and listeningKeyName == bindKey) then
 			TweenService:Create(keyBtn, Anim.Fast, { BackgroundColor3 = Theme.Background }):Play()
+			TweenService:Create(keyStuds, Anim.Fast, { ImageTransparency = State.Keybinds[bindKey] and 0.78 or 0.84 }):Play()
 		end
 	end)
 
 	removeBtn.MouseEnter:Connect(function()
-		TweenService:Create(removeBtn, Anim.Fast, { BackgroundColor3 = Theme.Danger, TextColor3 = Theme.Text }):Play()
+		TweenService:Create(removeBtn, Anim.Fast, { BackgroundColor3 = Theme.Danger }):Play()
+		TweenService:Create(removeCaption, Anim.Fast, { TextColor3 = Theme.Text }):Play()
+		TweenService:Create(removeStuds, Anim.Fast, { ImageTransparency = 0.66 }):Play()
 	end)
 	removeBtn.MouseLeave:Connect(function()
-		TweenService:Create(removeBtn, Anim.Fast, { BackgroundColor3 = Theme.DangerDark, TextColor3 = Theme.Danger }):Play()
+		TweenService:Create(removeBtn, Anim.Fast, { BackgroundColor3 = Theme.DangerDark }):Play()
+		TweenService:Create(removeCaption, Anim.Fast, { TextColor3 = Theme.Danger }):Play()
+		TweenService:Create(removeStuds, Anim.Fast, { ImageTransparency = 0.76 }):Play()
 	end)
 end
 
