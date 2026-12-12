@@ -5,8 +5,6 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 local Lighting = game:GetService("Lighting")
-local TextChatService = game:GetService("TextChatService")
-local GuiService = game:GetService("GuiService")
 
 local player = Players.LocalPlayer
 while not player do
@@ -26,36 +24,120 @@ end
 if type(ENV.MATUE_HUB_SHUTDOWN) == "function" then
 	pcall(ENV.MATUE_HUB_SHUTDOWN)
 end
-if type(ENV.CODE_SNIPER) == "table" and type(ENV.CODE_SNIPER.shutdown) == "function" then
-	pcall(ENV.CODE_SNIPER.shutdown)
-end
 ENV.MATUE_HUB_SHUTDOWN = nil
-ENV.CODE_SNIPER = nil
 
--- Array para guardar conexões globais e destruí-las ao fechar o script
+-- Conexões globais destruídas ao fechar o hub
 local GlobalConnections = {}
+local isAlive = true
 
 -- ============================================================
--- [ TEMA VISUAL PREMIUM ROXO ]
+-- [ TEMA VISUAL PREMIUM ROXO + TEXTURA STUDS ]
 -- ============================================================
+local STUDS_ASSET_ID = "rbxassetid://18878365966"
+
 local Theme = {
 	Background = Color3.fromRGB(15, 10, 20),
 	Surface = Color3.fromRGB(22, 15, 30),
-	SurfaceHover = Color3.fromRGB(35, 20, 50),
+	SurfaceHover = Color3.fromRGB(36, 22, 54),
 	Primary = Color3.fromRGB(160, 60, 255),
+	PrimaryBright = Color3.fromRGB(192, 118, 255),
 	PrimaryDark = Color3.fromRGB(70, 28, 115),
 	Danger = Color3.fromRGB(255, 60, 100),
 	DangerDark = Color3.fromRGB(95, 22, 42),
 	Text = Color3.fromRGB(245, 245, 250),
 	TextMuted = Color3.fromRGB(160, 150, 180),
-	Border = Color3.fromRGB(50, 30, 80)
+	Border = Color3.fromRGB(54, 32, 86)
 }
 
 local Anim = {
-	Fast = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-	Smooth = TweenInfo.new(0.35, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-	Bounce = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	Fast = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	Smooth = TweenInfo.new(0.30, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+	Bounce = TweenInfo.new(0.38, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+	Close = TweenInfo.new(0.20, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+	Sheen = TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	Pulse = TweenInfo.new(0.95, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
 }
+
+local function ApplyStuds(parent, tileSize, transparency, tintColor, cornerRadius)
+	local studs = Instance.new("ImageLabel")
+	studs.Name = "StudsTexture"
+	studs.Size = UDim2.fromScale(1, 1)
+	studs.Position = UDim2.fromOffset(0, 0)
+	studs.BackgroundTransparency = 1
+	studs.BorderSizePixel = 0
+	studs.Image = STUDS_ASSET_ID
+	studs.ScaleType = Enum.ScaleType.Tile
+	studs.TileSize = tileSize or UDim2.fromOffset(30, 30)
+	studs.ImageColor3 = tintColor or Color3.fromRGB(255, 255, 255)
+	studs.ImageTransparency = transparency or 0.85
+	studs.Active = false
+	studs.Selectable = false
+	studs.ZIndex = parent.ZIndex
+	studs.Parent = parent
+
+	local r = cornerRadius
+	if r == nil then
+		local existingCorner = parent:FindFirstChildOfClass("UICorner")
+		if existingCorner then
+			r = existingCorner.CornerRadius.Offset
+		end
+	end
+	if r and r > 0 then
+		local c = Instance.new("UICorner", studs)
+		c.CornerRadius = UDim.new(0, r)
+	end
+
+	return studs
+end
+
+local function CreateSheen(parent, zIndex)
+	local sheen = Instance.new("Frame")
+	sheen.Name = "HoverSheen"
+	sheen.Size = UDim2.new(0.38, 0, 1.8, 0)
+	sheen.Position = UDim2.new(-0.55, 0, -0.4, 0)
+	sheen.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	sheen.BackgroundTransparency = 0.91
+	sheen.BorderSizePixel = 0
+	sheen.Rotation = 18
+	sheen.ZIndex = zIndex or (parent.ZIndex + 1)
+	sheen.Active = false
+	sheen.Parent = parent
+
+	return function()
+		sheen.Position = UDim2.new(-0.55, 0, -0.4, 0)
+		TweenService:Create(sheen, Anim.Sheen, { Position = UDim2.new(1.3, 0, -0.4, 0) }):Play()
+	end
+end
+
+local KEY_DISPLAY_ALIASES = {
+	LeftControl = "LCtrl",
+	RightControl = "RCtrl",
+	LeftShift = "LShift",
+	RightShift = "RShift",
+	LeftAlt = "LAlt",
+	RightAlt = "RAlt",
+	Zero = "0",
+	One = "1",
+	Two = "2",
+	Three = "3",
+	Four = "4",
+	Five = "5",
+	Six = "6",
+	Seven = "7",
+	Eight = "8",
+	Nine = "9",
+	Return = "Enter",
+	Backspace = "Bksp",
+	CapsLock = "Caps"
+}
+
+local function FormatKeyCode(keyCode)
+	if not keyCode then
+		return "SEM TECLA"
+	end
+	local name = keyCode.Name
+	return KEY_DISPLAY_ALIASES[name] or name
+end
 
 -- ============================================================
 -- [ ESTADOS E GERENCIADORES - MATUE MINI ]
@@ -66,10 +148,14 @@ local State = {
 		AutoInteract = false,
 		AntiRagdoll = false,
 		ESP = false,
-		AntiLag = false
+		AntiLag = false,
+		AnchorCharacter = false
 	},
 	Values = {
 		PromptRange = 20
+	},
+	Keybinds = {
+		AnchorCharacter = Enum.KeyCode.F
 	}
 }
 
@@ -77,7 +163,39 @@ local LogicActions = {}
 local VisualUpdaters = {}
 local screenGui = nil
 local mainFrame = nil
-local sniperShutdown = nil
+local updateActiveCountUI = nil
+local isListeningKeybind = false
+local listeningKeyName = nil
+
+local function getActiveToggleCount()
+	local n = 0
+	for _, v in pairs(State.Toggles) do
+		if v then
+			n += 1
+		end
+	end
+	return n
+end
+
+local function SetToggleState(stateKey, newValue, instant)
+	local target = newValue and true or false
+	State.Toggles[stateKey] = target
+
+	local updaters = VisualUpdaters[stateKey]
+	if updaters then
+		for _, fn in ipairs(updaters) do
+			pcall(fn, target, instant)
+		end
+	end
+
+	if LogicActions[stateKey] then
+		pcall(LogicActions[stateKey])
+	end
+
+	if updateActiveCountUI then
+		updateActiveCountUI()
+	end
+end
 
 -- ============================================================
 -- [ LÓGICA: ANTI-LAG ULTRA / REAL-TIME + ANTI-DESSINC ]
@@ -496,7 +614,7 @@ do
 			if autoInteractLoop then return end
 			autoInteractLoop = true
 			task.spawn(function()
-				while State.Toggles.AutoInteract do
+				while State.Toggles.AutoInteract and isAlive do
 					local char = player.Character
 					local root = char and char:FindFirstChild("HumanoidRootPart")
 					if root then
@@ -858,7 +976,9 @@ do
 			hum:ChangeState(Enum.HumanoidStateType.Running)
 		end
 
-		root.Anchored = false
+		if not State.Toggles.AnchorCharacter then
+			root.Anchored = false
+		end
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 		root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, math.rad(root.Orientation.Y), 0)
@@ -914,379 +1034,95 @@ do
 end
 
 -- ============================================================
--- [ CORE DO CODE SNIPER (FUNCIONALIDADE COMPLETA) ]
+-- [ LÓGICA: ANCHOR CHARACTER (ANCORAR JOGADOR) ]
 -- ============================================================
-local SniperCFG = {
-	sources = { "SpyderSammy" },
-	matchDisplayName = false,
-	anySender = false,
-	banner = true,
-	captureChat = true,
-	crossWindow = 3,
-	bannerGrace = 2,
-	bannerRows = { "TopNotification" },
-	bannerLettersOnly = true,
-	bannerMaxWords = 1,
-	bannerLockedWords = 6,
-	bannerBurst = 3,
-	keyArm = "E",
-	keyClear = "Q",
-	submitAfter = 3,
-	silence = 4,
-	partialTimeout = 20,
-	manualTimeout = 0,
-	manualEndOnOk = false,
-	dedupeWindow = 0.25,
-	upper = true,
-	joiner = "",
-	autoRedeem = true,
-	autoSubmit = true,
-	submitDelay = 0.0001,
-	manual = false,
-}
-
-local SniperCore = {}
-SniperCore.__index = SniperCore
-SniperCore.DEFAULTS = SniperCFG
-
-local function sniperTrim(s)
-	return (s:gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
+local applyAnchorCharacter
 do
-	local ENTITIES = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", nbsp = " " }
-	local function decodeEntity(e)
-		local v = ENTITIES[e]
-		if v then return v end
-		local num
-		local two = e:sub(1, 2)
-		if two == "#x" or two == "#X" then
-			num = tonumber(e:sub(3), 16)
-		elseif e:sub(1, 1) == "#" then
-			num = tonumber(e:sub(2))
-		end
-		if num then
-			if num > 0 and num < 128 then
-				return string.char(num)
-			end
-			return " "
+	local anchorConn = nil
+	local anchoredRoot = nil
+
+	local function getRootPart(char)
+		if not char or not char.Parent then return nil end
+		local root = char:FindFirstChild("HumanoidRootPart")
+			or char.PrimaryPart
+			or char:FindFirstChild("UpperTorso")
+			or char:FindFirstChild("Torso")
+		if root and root:IsA("BasePart") then
+			return root
 		end
 		return nil
 	end
 
-	function SniperCore.stripTags(text)
-		local s = tostring(text == nil and "" or text)
-		return (s:gsub("</?%a[^<>]*>", ""))
-	end
+	local function releaseAnchor()
+		if anchoredRoot and anchoredRoot.Parent then
+			pcall(function()
+				anchoredRoot.Anchored = false
+			end)
+		end
+		anchoredRoot = nil
 
-	function SniperCore.clampN(n)
-		if type(n) == "string" then
-			if n:lower() == "inf" then
-				return math.huge
-			end
-			n = tonumber(n)
-		end
-		if type(n) ~= "number" or n ~= n then
-			return 3
-		end
-		if n == math.huge then
-			return math.huge
-		end
-		n = math.floor(n)
-		if n < 1 then
-			return 1
-		elseif n > 5 then
-			return 5
-		end
-		return n
-	end
-
-	function SniperCore.normalizeName(s)
-		if type(s) ~= "string" then
-			return ""
-		end
-		s = s:gsub("[@:]", "")
-		return sniperTrim(s)
-	end
-
-	function SniperCore.matchName(s, list)
-		local n = SniperCore.normalizeName(s):lower()
-		if n == "" or type(list) ~= "table" then
-			return false
-		end
-		for _, entry in ipairs(list) do
-			if SniperCore.normalizeName(entry):lower() == n then
-				return true, entry
-			end
-		end
-		return false
-	end
-
-	function SniperCore.stripSender(text, list)
-		local plain = sniperTrim(SniperCore.stripTags(text))
-		if type(list) ~= "table" then
-			return plain, false
-		end
-		local lower = plain:lower()
-		local start = (lower:sub(1, 1) == "@") and 2 or 1
-		for _, entry in ipairs(list) do
-			local name = SniperCore.normalizeName(entry):lower()
-			if name ~= "" and lower:sub(start, start + #name - 1) == name then
-				local rest = plain:sub(start + #name):match("^%s*:%s*(.*)$")
-				if rest then
-					return rest, true
-				end
-			end
-		end
-		return plain, false
-	end
-
-	function SniperCore.words(text, cfg)
-		cfg = cfg or SniperCFG
-		local plain = SniperCore.stripTags(text):gsub("&(#?%w+);", decodeEntity)
-		local out, censored = {}, false
-		for token in plain:gmatch("%S+") do
-			if token:find("#", 1, true) and not token:find("%w") then
-				censored = true
-			else
-				for w in token:gmatch("[A-Za-z0-9]+") do
-					if cfg.upper then
-						w = w:upper()
-					end
-					out[#out + 1] = w
-				end
-			end
-		end
-		return out, censored
-	end
-
-	function SniperCore.new(cfg)
-		local c = {}
-		for k, v in pairs(SniperCFG) do
-			c[k] = v
-		end
-		if type(cfg) == "table" then
-			for k, v in pairs(cfg) do
-				c[k] = v
-			end
-		end
-		local srcs = {}
-		if type(c.sources) == "table" then
-			for i, s in ipairs(c.sources) do
-				srcs[i] = s
-			end
-		end
-		c.sources = srcs
-		c.submitAfter = SniperCore.clampN(c.submitAfter)
-		if c.submitAfter == math.huge then
-			c.manual = true
-		end
-		if c.manual then
-			c.manual, c.submitAfter = true, math.huge
-		end
-		local self = setmetatable({ cfg = c, finiteN = 3 }, SniperCore)
-		self:reset()
-		return self
-	end
-
-	function SniperCore:getCode()
-		return table.concat(self.words, self.cfg.joiner or "")
-	end
-
-	function SniperCore:_clear()
-		self.words = {}
-		self.locked = false
-		self.owner = nil
-		self.censored = false
-	end
-
-	function SniperCore:reset()
-		self:_clear()
-		self.lastMsgAt = nil
-		self.seen = {}
-		self.recent = {}
-	end
-
-	function SniperCore:_takeRecent(src, w, t)
-		local win = self.cfg.crossWindow or 3
-		for ch, list in pairs(self.recent) do
-			if ch ~= src then
-				local i = 1
-				while i <= #list do
-					local e = list[i]
-					if t - e.t >= win then
-						table.remove(list, i)
-					elseif e.w == w then
-						table.remove(list, i)
-						return true
-					else
-						i = i + 1
-					end
-				end
-			end
-		end
-		return false
-	end
-
-	function SniperCore:_noteRecent(src, ws, t)
-		local list = self.recent[src]
-		if not list then
-			list = {}
-			self.recent[src] = list
-		end
-		for _, w in ipairs(ws) do
-			list[#list + 1] = { w = w, t = t }
-		end
-		while #list > 40 do
-			table.remove(list, 1)
+		local currentRoot = getRootPart(player.Character)
+		if currentRoot then
+			pcall(function()
+				currentRoot.Anchored = false
+			end)
 		end
 	end
 
-	local function silenceLimit(cfg)
-		if cfg.manual then
-			local m = cfg.manualTimeout or 0
-			return m > 0 and m or math.huge
-		end
-		return cfg.partialTimeout
-	end
-
-	function SniperCore:isOpen(t)
-		return #self.words > 0
-			and not self.locked
-			and self.lastMsgAt ~= nil
-			and (t - self.lastMsgAt) < silenceLimit(self.cfg)
-	end
-
-	function SniperCore:setSubmitAfter(n)
-		local v = SniperCore.clampN(n)
-		if v == math.huge then
-			self:setManual(true)
-			return v
-		end
-		if self.cfg.manual then
-			self.cfg.manual = false
-			self.cfg.submitAfter = v
-			self.locked = false
-			return v
-		end
-		if v ~= self.cfg.submitAfter then
-			self.cfg.submitAfter = v
-			self:reset()
-		end
-		return v
-	end
-
-	function SniperCore:endRound()
-		self:_clear()
-		self.lastMsgAt = nil
-	end
-
-	function SniperCore:setManual(on)
-		on = on and true or false
-		if on == (self.cfg.manual and true or false) then
+	local function enforceAnchor()
+		local char = player.Character
+		if not char or not char.Parent then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health <= 0 then
 			return
 		end
-		self.cfg.manual = on
-		if on then
-			self.finiteN = self.cfg.submitAfter
-			self.cfg.submitAfter = math.huge
-		else
-			self.cfg.submitAfter = self.finiteN or 3
+
+		local root = getRootPart(char)
+		if not root then return end
+
+		if anchoredRoot and anchoredRoot ~= root and anchoredRoot.Parent then
+			pcall(function()
+				anchoredRoot.Anchored = false
+			end)
 		end
-		self.locked = false
+
+		anchoredRoot = root
+		pcall(function()
+			if not root.Anchored then
+				root.Anchored = true
+			end
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
 	end
 
-	function SniperCore:setAutoSubmit(on)
-		self.cfg.autoSubmit = on and true or false
-		if not self.cfg.autoSubmit then
-			self.locked = false
+	applyAnchorCharacter = function()
+		if State.Toggles.AnchorCharacter then
+			enforceAnchor()
 		end
 	end
 
-	function SniperCore:_res(event, submit)
-		return {
-			event = event,
-			box = self:getCode(),
-			submit = submit,
-			count = #self.words,
-			n = self.cfg.submitAfter,
-			manual = self.cfg.manual and true or false,
-			owner = self.owner,
-			locked = self.locked,
-			censored = self.censored,
-		}
-	end
+	LogicActions.AnchorCharacter = function()
+		if anchorConn then
+			anchorConn:Disconnect()
+			anchorConn = nil
+		end
 
-	function SniperCore:feed(text, t, src)
-		local cfg = self.cfg
-		src = src or "chat"
-		t = tonumber(t) or 0
-		text = tostring(text == nil and "" or text)
-		local seen = self.seen[src]
-		if seen and seen.text == text and (t - seen.t) < cfg.dedupeWindow then
-			seen.t = t
-			return self:_res("dup")
+		if not State.Toggles.AnchorCharacter then
+			releaseAnchor()
+			return
 		end
-		self.seen[src] = { text = text, t = t }
-		if self.locked then
-			if cfg.autoSubmit and (t - self.lastMsgAt) < cfg.silence then
-				self.lastMsgAt = t
-				return self:_res("locked")
-			end
-			self:_clear()
-		end
-		if (#self.words > 0 or self.censored) and self.lastMsgAt and (t - self.lastMsgAt) >= silenceLimit(cfg) then
-			self:_clear()
-		end
-		local body = SniperCore.stripSender(text, cfg.sources)
-		local ws, censored = SniperCore.words(body, cfg)
-		if #ws == 0 and not censored then
-			return self:_res("empty")
-		end
-		do
-			local fresh = {}
-			for _, w in ipairs(ws) do
-				if not self:_takeRecent(src, w, t) then
-					fresh[#fresh + 1] = w
-				end
-			end
-			if #ws > 0 and #fresh == 0 then
-				return self:_res("dup")
-			end
-			ws = fresh
-			self:_noteRecent(src, ws, t)
-		end
-		local manual = cfg.manual and true or false
-		local n = cfg.submitAfter
-		if #self.words >= n then
-			self:_clear()
-		end
-		self.owner = src
-		self.lastMsgAt = t
-		if censored then
-			self.censored = true
-		end
-		for _, w in ipairs(ws) do
-			if #self.words >= n then
-				break
-			end
-			self.words[#self.words + 1] = w
-		end
-		if #ws == 0 then
-			return self:_res("censored")
-		end
-		if cfg.autoSubmit and (manual or #self.words >= n) then
-			if not manual then
-				self.locked = true
-			end
-			return self:_res("submit", self:getCode())
-		end
-		return self:_res("word")
+
+		enforceAnchor()
+		anchorConn = RunService.Heartbeat:Connect(function()
+			if not State.Toggles.AnchorCharacter then return end
+			enforceAnchor()
+		end)
 	end
 end
 
 -- ============================================================
--- [ CONSTRUÇÃO DA INTERFACE PREMIUM COM ABAS ]
+-- [ INTERFACE MATUE MINI (STUDS + ANIMAÇÕES DINÂMICAS) ]
 -- ============================================================
 local uiParent
 do
@@ -1310,181 +1146,335 @@ screenGui.DisplayOrder = 1000
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = uiParent
 
+-- Janela Principal
 mainFrame = Instance.new("Frame", screenGui)
+mainFrame.Name = "MainFrame"
+mainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 mainFrame.Size = UDim2.new(0, HUB_W, 0, HUB_H)
-mainFrame.Position = UDim2.new(0.5, -math.floor(HUB_W / 2), 0.5, -math.floor(HUB_H / 2))
+mainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
 mainFrame.BackgroundColor3 = Theme.Background
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
 mainFrame.ClipsDescendants = true
-Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+mainFrame.ZIndex = 1
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
+ApplyStuds(mainFrame, UDim2.fromOffset(40, 40), 0.88, Theme.Primary, 12)
+
+local mainScale = Instance.new("UIScale", mainFrame)
+mainScale.Scale = 0.82
 
 local mainStroke = Instance.new("UIStroke", mainFrame)
 mainStroke.Color = Theme.Border
-mainStroke.Thickness = 1.5
+mainStroke.Thickness = 1.6
 
--- Barra superior
+-- Barra Superior
 local topBar = Instance.new("Frame", mainFrame)
-topBar.Size = UDim2.new(1, 0, 0, 44)
-topBar.BackgroundTransparency = 1
+topBar.Name = "TopBar"
+topBar.Size = UDim2.new(1, 0, 0, 46)
+topBar.BackgroundColor3 = Theme.Surface
+topBar.BackgroundTransparency = 0.25
+topBar.BorderSizePixel = 0
 topBar.Active = true
+topBar.ClipsDescendants = true
+topBar.ZIndex = 2
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 12)
+ApplyStuds(topBar, UDim2.fromOffset(30, 30), 0.84, Theme.PrimaryBright, 12)
+
+local statusDot = Instance.new("Frame", topBar)
+statusDot.Size = UDim2.fromOffset(8, 8)
+statusDot.AnchorPoint = Vector2.new(0, 0.5)
+statusDot.Position = UDim2.new(0, 14, 0.5, 0)
+statusDot.BackgroundColor3 = Theme.PrimaryBright
+statusDot.BorderSizePixel = 0
+statusDot.ZIndex = 4
+Instance.new("UICorner", statusDot).CornerRadius = UDim.new(1, 0)
+TweenService:Create(statusDot, Anim.Pulse, { BackgroundTransparency = 0.55 }):Play()
 
 local titleLabel = Instance.new("TextLabel", topBar)
-titleLabel.Size = UDim2.new(1, -80, 1, 0)
-titleLabel.Position = UDim2.new(0, 15, 0, 0)
+titleLabel.Size = UDim2.new(0, 118, 1, 0)
+titleLabel.Position = UDim2.new(0, 28, 0, 0)
 titleLabel.BackgroundTransparency = 1
 titleLabel.Font = Enum.Font.GothamBlack
 titleLabel.TextSize = 15
-titleLabel.TextColor3 = Theme.Primary
+titleLabel.TextColor3 = Theme.PrimaryBright
 titleLabel.Text = "MATUE MINI"
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.ZIndex = 4
 
-local isMinimized = false
-local minBtn = Instance.new("TextButton", topBar)
-minBtn.Size = UDim2.new(0, 26, 0, 26)
-minBtn.Position = UDim2.new(1, -65, 0.5, -13)
-minBtn.BackgroundColor3 = Theme.Surface
-minBtn.TextColor3 = Theme.Text
-minBtn.Font = Enum.Font.GothamBold
-minBtn.TextSize = 14
-minBtn.Text = "-"
-minBtn.AutoButtonColor = false
-Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
-Instance.new("UIStroke", minBtn).Color = Theme.Border
+local activeBadge = Instance.new("TextLabel", topBar)
+activeBadge.Size = UDim2.new(0, 52, 0, 18)
+activeBadge.AnchorPoint = Vector2.new(0, 0.5)
+activeBadge.Position = UDim2.new(0, 134, 0.5, 0)
+activeBadge.BackgroundColor3 = Theme.PrimaryDark
+activeBadge.BackgroundTransparency = 0.25
+activeBadge.BorderSizePixel = 0
+activeBadge.Font = Enum.Font.GothamBold
+activeBadge.TextSize = 10
+activeBadge.TextColor3 = Theme.Text
+activeBadge.Text = "0 ON"
+activeBadge.ZIndex = 4
+Instance.new("UICorner", activeBadge).CornerRadius = UDim.new(1, 0)
+local activeBadgeStroke = Instance.new("UIStroke", activeBadge)
+activeBadgeStroke.Color = Theme.Primary
+activeBadgeStroke.Thickness = 1
+activeBadgeStroke.Transparency = 0.4
 
-local closeBtn = Instance.new("TextButton", topBar)
-closeBtn.Size = UDim2.new(0, 26, 0, 26)
-closeBtn.Position = UDim2.new(1, -33, 0.5, -13)
-closeBtn.BackgroundColor3 = Theme.Surface
-closeBtn.TextColor3 = Theme.Danger
-closeBtn.Font = Enum.Font.GothamBold
-closeBtn.TextSize = 14
-closeBtn.Text = "X"
-closeBtn.AutoButtonColor = false
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
-Instance.new("UIStroke", closeBtn).Color = Theme.Border
+local function createTopButton(text, xOffset, textColor, hoverColor, tintStuds)
+	local btn = Instance.new("TextButton", topBar)
+	btn.Size = UDim2.new(0, 26, 0, 26)
+	btn.Position = UDim2.new(1, xOffset, 0.5, -13)
+	btn.BackgroundColor3 = Theme.Surface
+	btn.TextColor3 = textColor
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 14
+	btn.Text = text
+	btn.AutoButtonColor = false
+	btn.ClipsDescendants = true
+	btn.ZIndex = 4
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+
+	local btnStroke = Instance.new("UIStroke", btn)
+	btnStroke.Color = Theme.Border
+	btnStroke.Thickness = 1
+
+	local btnScale = Instance.new("UIScale", btn)
+	btnScale.Scale = 1
+
+	ApplyStuds(btn, UDim2.fromOffset(22, 22), 0.78, tintStuds, 7)
+	local playSheen = CreateSheen(btn, 5)
+
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, Anim.Fast, { BackgroundColor3 = hoverColor }):Play()
+		TweenService:Create(btnStroke, Anim.Fast, { Color = textColor }):Play()
+		TweenService:Create(btnScale, Anim.Fast, { Scale = 1.07 }):Play()
+		playSheen()
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, Anim.Fast, { BackgroundColor3 = Theme.Surface }):Play()
+		TweenService:Create(btnStroke, Anim.Fast, { Color = Theme.Border }):Play()
+		TweenService:Create(btnScale, Anim.Fast, { Scale = 1 }):Play()
+	end)
+	btn.MouseButton1Down:Connect(function()
+		TweenService:Create(btnScale, Anim.Fast, { Scale = 0.90 }):Play()
+	end)
+	btn.MouseButton1Up:Connect(function()
+		TweenService:Create(btnScale, Anim.Bounce, { Scale = 1.05 }):Play()
+	end)
+
+	return btn
+end
+
+local minBtn = createTopButton("-", -64, Theme.Text, Theme.SurfaceHover, Color3.fromRGB(255, 255, 255))
+local closeBtn = createTopButton("X", -32, Theme.Danger, Theme.DangerDark, Theme.Danger)
 
 local dividerTop = Instance.new("Frame", mainFrame)
-dividerTop.Size = UDim2.new(1, 0, 0, 1)
-dividerTop.Position = UDim2.new(0, 0, 0, 44)
+dividerTop.Size = UDim2.new(1, -20, 0, 1)
+dividerTop.Position = UDim2.new(0, 10, 0, 46)
 dividerTop.BackgroundColor3 = Theme.Border
 dividerTop.BorderSizePixel = 0
+dividerTop.ZIndex = 3
 
--- Barra de Abas (Matue Mini | Matue Sniper)
-local tabBar = Instance.new("Frame", mainFrame)
-tabBar.Size = UDim2.new(1, -24, 0, 32)
-tabBar.Position = UDim2.new(0, 12, 0, 52)
-tabBar.BackgroundColor3 = Theme.Surface
-tabBar.BorderSizePixel = 0
-Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
+-- Container Principal
+local miniPage = Instance.new("ScrollingFrame", mainFrame)
+miniPage.Name = "MiniPage"
+miniPage.Size = UDim2.new(1, 0, 1, -48)
+miniPage.Position = UDim2.new(0, 0, 0, 48)
+miniPage.BackgroundTransparency = 1
+miniPage.ScrollBarThickness = 3
+miniPage.ScrollBarImageColor3 = Theme.Primary
+miniPage.BorderSizePixel = 0
+miniPage.ZIndex = 2
 
-local tabBarStroke = Instance.new("UIStroke", tabBar)
-tabBarStroke.Color = Theme.Border
-tabBarStroke.Thickness = 1
+local miniLayout = Instance.new("UIListLayout", miniPage)
+miniLayout.Padding = UDim.new(0, 8)
+miniLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+miniLayout.SortOrder = Enum.SortOrder.LayoutOrder
 
-local tabPad = Instance.new("UIPadding", tabBar)
-tabPad.PaddingTop = UDim.new(0, 3)
-tabPad.PaddingBottom = UDim.new(0, 3)
-tabPad.PaddingLeft = UDim.new(0, 3)
-tabPad.PaddingRight = UDim.new(0, 3)
+miniLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	miniPage.CanvasSize = UDim2.new(0, 0, 0, miniLayout.AbsoluteContentSize.Y + 20)
+end)
 
-local tabLayout = Instance.new("UIListLayout", tabBar)
-tabLayout.FillDirection = Enum.FillDirection.Horizontal
-tabLayout.Padding = UDim.new(0, 4)
-tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+local miniPad = Instance.new("UIPadding", miniPage)
+miniPad.PaddingTop = UDim.new(0, 10)
+miniPad.PaddingBottom = UDim.new(0, 12)
 
-local dividerTabs = Instance.new("Frame", mainFrame)
-dividerTabs.Size = UDim2.new(1, 0, 0, 1)
-dividerTabs.Position = UDim2.new(0, 0, 0, 91)
-dividerTabs.BackgroundColor3 = Theme.Border
-dividerTabs.BorderSizePixel = 0
+-- ============================================================
+-- [ BOTÃO FLUTUANTE PEQUENO E DINÂMICO (MINIMIZADO) ]
+-- ============================================================
+local miniPill = Instance.new("TextButton", screenGui)
+miniPill.Name = "MatueMiniLauncher"
+miniPill.AnchorPoint = Vector2.new(0.5, 0)
+miniPill.Position = UDim2.new(0.5, 0, 0, 16)
+miniPill.Size = UDim2.fromOffset(132, 34)
+miniPill.BackgroundColor3 = Theme.Surface
+miniPill.BorderSizePixel = 0
+miniPill.Text = ""
+miniPill.AutoButtonColor = false
+miniPill.ClipsDescendants = true
+miniPill.Visible = false
+miniPill.Active = true
+miniPill.ZIndex = 50
+Instance.new("UICorner", miniPill).CornerRadius = UDim.new(1, 0)
 
-local function CreatePage()
-	local page = Instance.new("ScrollingFrame", mainFrame)
-	page.Size = UDim2.new(1, 0, 1, -92)
-	page.Position = UDim2.new(0, 0, 0, 92)
-	page.BackgroundTransparency = 1
-	page.ScrollBarThickness = 3
-	page.ScrollBarImageColor3 = Theme.Primary
-	page.BorderSizePixel = 0
-	page.Visible = false
+local pillScale = Instance.new("UIScale", miniPill)
+pillScale.Scale = 0.7
 
-	local layout = Instance.new("UIListLayout", page)
-	layout.Padding = UDim.new(0, 8)
-	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
+local pillStroke = Instance.new("UIStroke", miniPill)
+pillStroke.Color = Theme.Primary
+pillStroke.Thickness = 1.6
 
-	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-		page.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 20)
-	end)
+local pillStuds = ApplyStuds(miniPill, UDim2.fromOffset(24, 24), 0.76, Theme.PrimaryBright, 17)
+local playPillSheen = CreateSheen(miniPill, 51)
 
-	local pad = Instance.new("UIPadding", page)
-	pad.PaddingTop = UDim.new(0, 10)
-	pad.PaddingBottom = UDim.new(0, 10)
+local pillDot = Instance.new("Frame", miniPill)
+pillDot.Size = UDim2.fromOffset(8, 8)
+pillDot.AnchorPoint = Vector2.new(0, 0.5)
+pillDot.Position = UDim2.new(0, 12, 0.5, 0)
+pillDot.BackgroundColor3 = Theme.PrimaryBright
+pillDot.BorderSizePixel = 0
+pillDot.ZIndex = 52
+Instance.new("UICorner", pillDot).CornerRadius = UDim.new(1, 0)
+TweenService:Create(pillDot, Anim.Pulse, { BackgroundTransparency = 0.6 }):Play()
 
-	return page
+local pillLabel = Instance.new("TextLabel", miniPill)
+pillLabel.Size = UDim2.new(1, -28, 1, 0)
+pillLabel.Position = UDim2.new(0, 24, 0, 0)
+pillLabel.BackgroundTransparency = 1
+pillLabel.Font = Enum.Font.GothamBlack
+pillLabel.TextSize = 11
+pillLabel.TextColor3 = Theme.Text
+pillLabel.Text = "MATUE MINI"
+pillLabel.TextXAlignment = Enum.TextXAlignment.Left
+pillLabel.ZIndex = 52
+
+local pillArrow = Instance.new("TextLabel", miniPill)
+pillArrow.Size = UDim2.fromOffset(16, 16)
+pillArrow.AnchorPoint = Vector2.new(1, 0.5)
+pillArrow.Position = UDim2.new(1, -10, 0.5, 0)
+pillArrow.BackgroundTransparency = 1
+pillArrow.Font = Enum.Font.GothamBold
+pillArrow.TextSize = 12
+pillArrow.TextColor3 = Theme.PrimaryBright
+pillArrow.Text = "+"
+pillArrow.ZIndex = 52
+
+updateActiveCountUI = function()
+	local count = getActiveToggleCount()
+	activeBadge.Text = tostring(count) .. " ON"
+	TweenService:Create(activeBadge, Anim.Fast, {
+		BackgroundColor3 = count > 0 and Theme.Primary or Theme.PrimaryDark,
+		BackgroundTransparency = count > 0 and 0.1 or 0.35
+	}):Play()
+
+	if count > 0 then
+		pillLabel.Text = "MATUE · " .. tostring(count) .. " ON"
+		TweenService:Create(pillStroke, Anim.Fast, { Color = Theme.PrimaryBright }):Play()
+	else
+		pillLabel.Text = "MATUE MINI"
+		TweenService:Create(pillStroke, Anim.Fast, { Color = Theme.Primary }):Play()
+	end
 end
 
-local miniPage = CreatePage()
-local sniperPage = CreatePage()
+-- Hover dinâmico no botão minimizado
+miniPill.MouseEnter:Connect(function()
+	TweenService:Create(miniPill, Anim.Fast, { BackgroundColor3 = Theme.SurfaceHover }):Play()
+	TweenService:Create(pillScale, Anim.Bounce, { Scale = 1.07 }):Play()
+	TweenService:Create(pillStuds, Anim.Fast, { ImageTransparency = 0.66 }):Play()
+	playPillSheen()
+end)
 
-local activeTab = nil
-local tabButtons = {}
+miniPill.MouseLeave:Connect(function()
+	TweenService:Create(miniPill, Anim.Fast, { BackgroundColor3 = Theme.Surface }):Play()
+	TweenService:Create(pillScale, Anim.Smooth, { Scale = 1 }):Play()
+	TweenService:Create(pillStuds, Anim.Fast, { ImageTransparency = 0.76 }):Play()
+end)
 
-local function CreateTabButton(labelText, targetPage, order)
-	local btn = Instance.new("TextButton", tabBar)
-	btn.Size = UDim2.new(0.5, -2, 1, 0)
-	btn.BackgroundColor3 = Theme.Surface
-	btn.BackgroundTransparency = 1
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
-	btn.TextColor3 = Theme.TextMuted
-	btn.Text = labelText
-	btn.AutoButtonColor = false
-	btn.LayoutOrder = order
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+-- Controle de Minimizar / Restaurar com animações fluidas
+local isMinimized = false
+local isTransitioning = false
 
-	local stroke = Instance.new("UIStroke", btn)
-	stroke.Color = Theme.Primary
-	stroke.Thickness = 1
-	stroke.Transparency = 1
+local function setMinimized(state)
+	if isTransitioning or isMinimized == state then return end
+	isTransitioning = true
+	isMinimized = state
 
-	local entry = { button = btn, stroke = stroke, page = targetPage, title = labelText }
-	table.insert(tabButtons, entry)
+	if isMinimized then
+		local tOut = TweenService:Create(mainScale, Anim.Close, { Scale = 0.78 })
+		TweenService:Create(mainStroke, Anim.Close, { Transparency = 1 }):Play()
+		tOut:Play()
+		tOut.Completed:Connect(function()
+			if not isAlive then return end
+			mainFrame.Visible = false
+			miniPill.Visible = true
+			pillScale.Scale = 0.65
+			TweenService:Create(pillScale, Anim.Bounce, { Scale = 1 }):Play()
+			playPillSheen()
+			isTransitioning = false
+		end)
+	else
+		local tPill = TweenService:Create(pillScale, Anim.Close, { Scale = 0.65 })
+		tPill:Play()
+		tPill.Completed:Connect(function()
+			if not isAlive then return end
+			miniPill.Visible = false
+			mainFrame.Visible = true
+			mainScale.Scale = 0.80
+			mainStroke.Transparency = 0
+			TweenService:Create(mainScale, Anim.Bounce, { Scale = 1 }):Play()
+			isTransitioning = false
+		end)
+	end
+end
 
-	btn.Activated:Connect(function()
-		if activeTab == entry then return end
-		activeTab = entry
-		for _, item in ipairs(tabButtons) do
-			local isSel = (item == entry)
-			item.page.Visible = isSel
-			TweenService:Create(item.button, Anim.Fast, {
-				BackgroundColor3 = isSel and Theme.PrimaryDark or Theme.Surface,
-				BackgroundTransparency = isSel and 0 or 1,
-				TextColor3 = isSel and Theme.Text or Theme.TextMuted
-			}):Play()
-			TweenService:Create(item.stroke, Anim.Fast, {
-				Transparency = isSel and 0 or 1
-			}):Play()
+minBtn.Activated:Connect(function()
+	setMinimized(true)
+end)
+
+-- Arrastar ou Clicar no botão flutuante minimizado
+do
+	local pillDragging = false
+	local pillMoved = false
+	local pillStartInput = nil
+	local pillStartPos = nil
+
+	miniPill.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			pillDragging = true
+			pillMoved = false
+			pillStartInput = input.Position
+			pillStartPos = miniPill.Position
+			TweenService:Create(pillScale, Anim.Fast, { Scale = 0.94 }):Play()
 		end
-		titleLabel.Text = string.upper(entry.title)
 	end)
 
-	return entry
+	table.insert(GlobalConnections, UserInputService.InputChanged:Connect(function(input)
+		if pillDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - pillStartInput
+			if delta.Magnitude > 6 then
+				pillMoved = true
+			end
+			if pillMoved then
+				miniPill.Position = UDim2.new(
+					pillStartPos.X.Scale, pillStartPos.X.Offset + delta.X,
+					pillStartPos.Y.Scale, pillStartPos.Y.Offset + delta.Y
+				)
+			end
+		end
+	end))
+
+	table.insert(GlobalConnections, UserInputService.InputEnded:Connect(function(input)
+		if pillDragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+			pillDragging = false
+			if not pillMoved then
+				setMinimized(false)
+			else
+				TweenService:Create(pillScale, Anim.Bounce, { Scale = 1 }):Play()
+			end
+		end
+	end))
 end
 
-local miniTab = CreateTabButton("Matue Mini", miniPage, 1)
-CreateTabButton("Matue Sniper", sniperPage, 2)
-
--- Seleciona a aba inicial (Matue Mini)
-activeTab = miniTab
-miniPage.Visible = true
-miniTab.button.BackgroundColor3 = Theme.PrimaryDark
-miniTab.button.BackgroundTransparency = 0
-miniTab.button.TextColor3 = Theme.Text
-miniTab.stroke.Transparency = 0
-
--- Sistema de Arrastar (Drag)
+-- Sistema de Arrastar da Janela Principal (Drag)
 do
 	local dragToggle, dragStart, startPos
 	topBar.InputBegan:Connect(function(input)
@@ -1492,123 +1482,133 @@ do
 			dragToggle = true
 			dragStart = input.Position
 			startPos = mainFrame.Position
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then
-					dragToggle = false
-				end
-			end)
 		end
 	end)
 
 	table.insert(GlobalConnections, UserInputService.InputChanged:Connect(function(input)
 		if dragToggle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
-			mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			mainFrame.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end))
+
+	table.insert(GlobalConnections, UserInputService.InputEnded:Connect(function(input)
+		if dragToggle and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+			dragToggle = false
 		end
 	end))
 end
 
--- Minimizar
-minBtn.Activated:Connect(function()
-	isMinimized = not isMinimized
-	if isMinimized then
-		TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, HUB_W, 0, 44)}):Play()
-	else
-		TweenService:Create(mainFrame, Anim.Smooth, {Size = UDim2.new(0, HUB_W, 0, HUB_H)}):Play()
-	end
-end)
-
--- Encerramento completo (Mini + Sniper)
+-- Encerramento completo com animação
 local function shutdownAll()
+	if not isAlive then return end
+	isAlive = false
+	isListeningKeybind = false
+	listeningKeyName = nil
+
 	for key, _ in pairs(State.Toggles) do
 		State.Toggles[key] = false
 		if LogicActions[key] then
 			pcall(LogicActions[key])
 		end
 	end
-	if sniperShutdown then
-		pcall(sniperShutdown)
-		sniperShutdown = nil
-	end
+
 	for _, conn in ipairs(GlobalConnections) do
 		if conn and conn.Connected then
 			conn:Disconnect()
 		end
 	end
 	GlobalConnections = {}
+
 	if clearESPHighlights then
 		pcall(clearESPHighlights)
 	end
+
+	ENV.MATUE_HUB_SHUTDOWN = nil
+
 	if screenGui then
 		local g = screenGui
 		screenGui = nil
-		pcall(function() g:Destroy() end)
+		if mainFrame and mainFrame.Visible then
+			TweenService:Create(mainScale, Anim.Close, { Scale = 0.75 }):Play()
+			task.delay(0.21, function()
+				pcall(function() g:Destroy() end)
+			end)
+		else
+			pcall(function() g:Destroy() end)
+		end
 	end
-	ENV.MATUE_HUB_SHUTDOWN = nil
 end
 
 ENV.MATUE_HUB_SHUTDOWN = shutdownAll
 closeBtn.Activated:Connect(shutdownAll)
 
-local function hoverEffect(btn, hoverColor, defaultColor)
-	btn.MouseEnter:Connect(function()
-		TweenService:Create(btn, Anim.Fast, {BackgroundColor3 = hoverColor}):Play()
-	end)
-	btn.MouseLeave:Connect(function()
-		TweenService:Create(btn, Anim.Fast, {BackgroundColor3 = defaultColor}):Play()
-	end)
-end
-
-hoverEffect(minBtn, Theme.SurfaceHover, Theme.Surface)
-hoverEffect(closeBtn, Theme.DangerDark, Theme.Surface)
-
 -- ============================================================
--- [ COMPONENTES REUTILIZÁVEIS DA UI ]
+-- [ COMPONENTES REUTILIZÁVEIS COM STUDS E ANIMAÇÕES DINÂMICAS ]
 -- ============================================================
-local function CreateStyledToggle(parent, titleText, initialState, layoutOrder, onChange)
-	local frame = Instance.new("Frame", parent)
-	frame.Size = UDim2.new(1, -24, 0, 46)
+local function CreateMiniToggle(titleText, stateKey, order)
+	local frame = Instance.new("Frame", miniPage)
+	frame.Size = UDim2.new(1, -24, 0, 44)
 	frame.BackgroundColor3 = Theme.Surface
 	frame.BorderSizePixel = 0
-	if layoutOrder then
-		frame.LayoutOrder = layoutOrder
-	end
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+	frame.ClipsDescendants = true
+	frame.LayoutOrder = order
+	frame.ZIndex = 3
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 9)
+
+	local frameStuds = ApplyStuds(frame, UDim2.fromOffset(28, 28), 0.86, Theme.Primary, 9)
+	local playSheen = CreateSheen(frame, 4)
 
 	local fStroke = Instance.new("UIStroke", frame)
 	fStroke.Color = Theme.Border
-	fStroke.Thickness = 1
+	fStroke.Thickness = 1.2
+
+	local accentBar = Instance.new("Frame", frame)
+	accentBar.Size = UDim2.new(0, 3, 0, 0)
+	accentBar.AnchorPoint = Vector2.new(0, 0.5)
+	accentBar.Position = UDim2.new(0, 6, 0.5, 0)
+	accentBar.BackgroundColor3 = Theme.PrimaryBright
+	accentBar.BorderSizePixel = 0
+	accentBar.ZIndex = 5
+	Instance.new("UICorner", accentBar).CornerRadius = UDim.new(1, 0)
 
 	local title = Instance.new("TextLabel", frame)
-	title.Size = UDim2.new(0.65, 0, 1, 0)
+	title.Size = UDim2.new(0.66, 0, 1, 0)
 	title.Position = UDim2.new(0, 14, 0, 0)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamMedium
+	title.Font = Enum.Font.GothamSemibold
 	title.TextSize = 13
 	title.TextColor3 = Theme.Text
 	title.Text = titleText
 	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.ZIndex = 5
 
 	local pill = Instance.new("Frame", frame)
 	pill.Size = UDim2.new(0, 42, 0, 22)
 	pill.AnchorPoint = Vector2.new(1, 0.5)
-	pill.Position = UDim2.new(1, -14, 0.5, 0)
+	pill.Position = UDim2.new(1, -12, 0.5, 0)
 	pill.BackgroundColor3 = Theme.Background
+	pill.ClipsDescendants = true
+	pill.ZIndex = 5
 	Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+	ApplyStuds(pill, UDim2.fromOffset(18, 18), 0.80, Color3.fromRGB(255, 255, 255), 11)
 
 	local dot = Instance.new("Frame", pill)
 	dot.Size = UDim2.new(0, 16, 0, 16)
 	dot.AnchorPoint = Vector2.new(0, 0.5)
 	dot.Position = UDim2.new(0, 3, 0.5, 0)
 	dot.BackgroundColor3 = Theme.TextMuted
+	dot.ZIndex = 6
 	Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
 
 	local overlay = Instance.new("TextButton", frame)
 	overlay.Size = UDim2.new(1, 0, 1, 0)
 	overlay.BackgroundTransparency = 1
 	overlay.Text = ""
-
-	local current = initialState and true or false
+	overlay.ZIndex = 7
 
 	local function VisualUpdate(isActive, instant)
 		if instant then
@@ -1616,80 +1616,58 @@ local function CreateStyledToggle(parent, titleText, initialState, layoutOrder, 
 			dot.Position = isActive and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
 			dot.BackgroundColor3 = isActive and Theme.Background or Theme.TextMuted
 			fStroke.Color = isActive and Theme.Primary or Theme.Border
-			title.TextColor3 = isActive and Theme.Primary or Theme.Text
+			title.TextColor3 = isActive and Theme.PrimaryBright or Theme.Text
+			title.Position = isActive and UDim2.new(0, 17, 0, 0) or UDim2.new(0, 14, 0, 0)
+			accentBar.Size = isActive and UDim2.new(0, 3, 0, 22) or UDim2.new(0, 3, 0, 0)
+			frameStuds.ImageTransparency = isActive and 0.77 or 0.86
 			return
 		end
+
 		if isActive then
-			TweenService:Create(pill, Anim.Smooth, {BackgroundColor3 = Theme.Primary}):Play()
-			TweenService:Create(dot, Anim.Bounce, {Position = UDim2.new(1, -19, 0.5, 0), BackgroundColor3 = Theme.Background}):Play()
-			TweenService:Create(fStroke, Anim.Smooth, {Color = Theme.Primary}):Play()
-			TweenService:Create(title, Anim.Smooth, {TextColor3 = Theme.Primary}):Play()
+			TweenService:Create(pill, Anim.Smooth, { BackgroundColor3 = Theme.Primary }):Play()
+			TweenService:Create(dot, Anim.Bounce, { Position = UDim2.new(1, -19, 0.5, 0), BackgroundColor3 = Theme.Background }):Play()
+			TweenService:Create(fStroke, Anim.Smooth, { Color = Theme.PrimaryBright }):Play()
+			TweenService:Create(title, Anim.Smooth, { TextColor3 = Theme.PrimaryBright, Position = UDim2.new(0, 17, 0, 0) }):Play()
+			TweenService:Create(accentBar, Anim.Bounce, { Size = UDim2.new(0, 3, 0, 22) }):Play()
+			TweenService:Create(frameStuds, Anim.Smooth, { ImageTransparency = 0.77 }):Play()
 		else
-			TweenService:Create(pill, Anim.Smooth, {BackgroundColor3 = Theme.Background}):Play()
-			TweenService:Create(dot, Anim.Bounce, {Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = Theme.TextMuted}):Play()
-			TweenService:Create(fStroke, Anim.Smooth, {Color = Theme.Border}):Play()
-			TweenService:Create(title, Anim.Smooth, {TextColor3 = Theme.Text}):Play()
+			TweenService:Create(pill, Anim.Smooth, { BackgroundColor3 = Theme.Background }):Play()
+			TweenService:Create(dot, Anim.Bounce, { Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = Theme.TextMuted }):Play()
+			TweenService:Create(fStroke, Anim.Smooth, { Color = Theme.Border }):Play()
+			TweenService:Create(title, Anim.Smooth, { TextColor3 = Theme.Text, Position = UDim2.new(0, 14, 0, 0) }):Play()
+			TweenService:Create(accentBar, Anim.Fast, { Size = UDim2.new(0, 3, 0, 0) }):Play()
+			TweenService:Create(frameStuds, Anim.Smooth, { ImageTransparency = 0.86 }):Play()
 		end
+		playSheen()
 	end
 
-	VisualUpdate(current, true)
-
-	local handle = {}
-	function handle.get()
-		return current
-	end
-	function handle.set(v)
-		v = v and true or false
-		if v ~= current then
-			current = v
-			VisualUpdate(current, false)
-			if onChange then
-				onChange(current)
-			end
-		end
-	end
-	function handle.show(v)
-		v = v and true or false
-		if v ~= current then
-			current = v
-			VisualUpdate(current, false)
-		end
-	end
+	VisualUpdate(State.Toggles[stateKey] and true or false, true)
 
 	overlay.Activated:Connect(function()
-		handle.set(not current)
+		SetToggleState(stateKey, not State.Toggles[stateKey], false)
+
 		task.spawn(function()
-			local t = TweenService:Create(frame, Anim.Fast, {Size = UDim2.new(1, -28, 0, 44)})
+			local t = TweenService:Create(frame, Anim.Fast, { Size = UDim2.new(1, -28, 0, 42) })
 			t:Play()
 			t.Completed:Wait()
 			if frame and frame.Parent then
-				TweenService:Create(frame, Anim.Bounce, {Size = UDim2.new(1, -24, 0, 46)}):Play()
+				TweenService:Create(frame, Anim.Bounce, { Size = UDim2.new(1, -24, 0, 44) }):Play()
 			end
 		end)
 	end)
 
 	overlay.MouseEnter:Connect(function()
-		TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.SurfaceHover}):Play()
+		TweenService:Create(frame, Anim.Fast, { BackgroundColor3 = Theme.SurfaceHover }):Play()
+		playSheen()
 	end)
 	overlay.MouseLeave:Connect(function()
-		TweenService:Create(frame, Anim.Fast, {BackgroundColor3 = Theme.Surface}):Play()
-	end)
-
-	return handle, VisualUpdate
-end
-
-local function CreateMiniToggle(titleText, stateKey, order)
-	local _, visualUpdate = CreateStyledToggle(miniPage, titleText, State.Toggles[stateKey], order, function(isActive)
-		State.Toggles[stateKey] = isActive
-		if LogicActions[stateKey] then
-			LogicActions[stateKey]()
-		end
+		TweenService:Create(frame, Anim.Fast, { BackgroundColor3 = Theme.Surface }):Play()
 	end)
 
 	if not VisualUpdaters[stateKey] then
 		VisualUpdaters[stateKey] = {}
 	end
-	table.insert(VisualUpdaters[stateKey], visualUpdate)
+	table.insert(VisualUpdaters[stateKey], VisualUpdate)
 end
 
 local function CreateMiniInput(titleText, valueKey, order)
@@ -1697,21 +1675,28 @@ local function CreateMiniInput(titleText, valueKey, order)
 	frame.Size = UDim2.new(1, -24, 0, 42)
 	frame.BackgroundColor3 = Theme.Surface
 	frame.BorderSizePixel = 0
+	frame.ClipsDescendants = true
 	frame.LayoutOrder = order
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+	frame.ZIndex = 3
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 9)
+
+	ApplyStuds(frame, UDim2.fromOffset(28, 28), 0.86, Theme.Primary, 9)
+	local playSheen = CreateSheen(frame, 4)
 
 	local fStroke = Instance.new("UIStroke", frame)
 	fStroke.Color = Theme.Border
+	fStroke.Thickness = 1.2
 
 	local title = Instance.new("TextLabel", frame)
 	title.Size = UDim2.new(0.6, 0, 1, 0)
 	title.Position = UDim2.new(0, 14, 0, 0)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamMedium
+	title.Font = Enum.Font.GothamSemibold
 	title.TextSize = 13
 	title.TextColor3 = Theme.Text
 	title.Text = titleText
 	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.ZIndex = 5
 
 	local input = Instance.new("TextBox", frame)
 	input.Size = UDim2.new(0, 62, 0, 24)
@@ -1721,15 +1706,25 @@ local function CreateMiniInput(titleText, valueKey, order)
 	input.BorderSizePixel = 0
 	input.Font = Enum.Font.GothamBold
 	input.TextSize = 12
-	input.TextColor3 = Theme.Primary
+	input.TextColor3 = Theme.PrimaryBright
 	input.Text = tostring(State.Values[valueKey])
 	input.ClearTextOnFocus = false
-	Instance.new("UICorner", input).CornerRadius = UDim.new(0, 5)
+	input.ZIndex = 5
+	Instance.new("UICorner", input).CornerRadius = UDim.new(0, 6)
 
 	local inputStroke = Instance.new("UIStroke", input)
 	inputStroke.Color = Theme.Border
+	inputStroke.Thickness = 1
+
+	input.Focused:Connect(function()
+		TweenService:Create(inputStroke, Anim.Fast, { Color = Theme.PrimaryBright }):Play()
+		TweenService:Create(fStroke, Anim.Fast, { Color = Theme.Primary }):Play()
+		playSheen()
+	end)
 
 	input.FocusLost:Connect(function()
+		TweenService:Create(inputStroke, Anim.Fast, { Color = Theme.Border }):Play()
+		TweenService:Create(fStroke, Anim.Fast, { Color = Theme.Border }):Play()
 		local val = tonumber(input.Text)
 		if val then
 			State.Values[valueKey] = val
@@ -1742,8 +1737,231 @@ local function CreateMiniInput(titleText, valueKey, order)
 	end)
 end
 
+-- Componente de Keybind PC (Alterável + Botão X para remover quando houver tecla)
+local KeybindRefreshers = {}
+
+local function CreateMiniKeybind(titleText, bindKey, order)
+	local frame = Instance.new("Frame", miniPage)
+	frame.Size = UDim2.new(1, -24, 0, 40)
+	frame.BackgroundColor3 = Theme.Surface
+	frame.BorderSizePixel = 0
+	frame.ClipsDescendants = true
+	frame.LayoutOrder = order
+	frame.ZIndex = 3
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 9)
+
+	ApplyStuds(frame, UDim2.fromOffset(28, 28), 0.87, Theme.Primary, 9)
+	local playSheen = CreateSheen(frame, 4)
+
+	local fStroke = Instance.new("UIStroke", frame)
+	fStroke.Color = Theme.Border
+	fStroke.Thickness = 1.2
+
+	local title = Instance.new("TextLabel", frame)
+	title.Size = UDim2.new(0.52, 0, 1, 0)
+	title.Position = UDim2.new(0, 14, 0, 0)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamMedium
+	title.TextSize = 12
+	title.TextColor3 = Theme.TextMuted
+	title.Text = titleText
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.ZIndex = 5
+
+	-- Botão da Tecla (clica para alterar)
+	local keyBtn = Instance.new("TextButton", frame)
+	keyBtn.Size = UDim2.new(0, 74, 0, 24)
+	keyBtn.AnchorPoint = Vector2.new(1, 0.5)
+	keyBtn.Position = UDim2.new(1, -40, 0.5, 0)
+	keyBtn.BackgroundColor3 = Theme.Background
+	keyBtn.BorderSizePixel = 0
+	keyBtn.Font = Enum.Font.GothamBold
+	keyBtn.TextSize = 11
+	keyBtn.TextColor3 = Theme.PrimaryBright
+	keyBtn.Text = ""
+	keyBtn.AutoButtonColor = false
+	keyBtn.ClipsDescendants = true
+	keyBtn.ZIndex = 5
+	Instance.new("UICorner", keyBtn).CornerRadius = UDim.new(0, 6)
+	ApplyStuds(keyBtn, UDim2.fromOffset(20, 20), 0.80, Theme.PrimaryBright, 6)
+
+	local keyStroke = Instance.new("UIStroke", keyBtn)
+	keyStroke.Color = Theme.Border
+	keyStroke.Thickness = 1
+
+	-- Botão Remover Keybind (só aparece quando há uma keybind definida)
+	local removeBtn = Instance.new("TextButton", frame)
+	removeBtn.Size = UDim2.new(0, 24, 0, 24)
+	removeBtn.AnchorPoint = Vector2.new(1, 0.5)
+	removeBtn.Position = UDim2.new(1, -10, 0.5, 0)
+	removeBtn.BackgroundColor3 = Theme.DangerDark
+	removeBtn.BorderSizePixel = 0
+	removeBtn.Font = Enum.Font.GothamBold
+	removeBtn.TextSize = 12
+	removeBtn.TextColor3 = Theme.Danger
+	removeBtn.Text = "X"
+	removeBtn.AutoButtonColor = false
+	removeBtn.ClipsDescendants = true
+	removeBtn.ZIndex = 5
+	Instance.new("UICorner", removeBtn).CornerRadius = UDim.new(0, 6)
+	ApplyStuds(removeBtn, UDim2.fromOffset(18, 18), 0.78, Theme.Danger, 6)
+
+	local removeStroke = Instance.new("UIStroke", removeBtn)
+	removeStroke.Color = Theme.Danger
+	removeStroke.Thickness = 1
+	removeStroke.Transparency = 0.35
+
+	local function refreshVisual(instant)
+		local currentKey = State.Keybinds[bindKey]
+		local listeningThis = isListeningKeybind and (listeningKeyName == bindKey)
+		local hasKey = (currentKey ~= nil)
+
+		if listeningThis then
+			keyBtn.Text = "TECLA..."
+			removeBtn.Visible = false
+			if instant then
+				keyBtn.Position = UDim2.new(1, -10, 0.5, 0)
+				keyBtn.Size = UDim2.new(0, 92, 0, 24)
+				keyBtn.BackgroundColor3 = Theme.PrimaryDark
+				keyBtn.TextColor3 = Theme.Text
+				keyStroke.Color = Theme.PrimaryBright
+				fStroke.Color = Theme.PrimaryBright
+			else
+				TweenService:Create(keyBtn, Anim.Fast, {
+					Position = UDim2.new(1, -10, 0.5, 0),
+					Size = UDim2.new(0, 92, 0, 24),
+					BackgroundColor3 = Theme.PrimaryDark,
+					TextColor3 = Theme.Text
+				}):Play()
+				TweenService:Create(keyStroke, Anim.Fast, { Color = Theme.PrimaryBright }):Play()
+				TweenService:Create(fStroke, Anim.Fast, { Color = Theme.PrimaryBright }):Play()
+			end
+		elseif hasKey then
+			keyBtn.Text = FormatKeyCode(currentKey)
+			removeBtn.Visible = true
+			if instant then
+				keyBtn.Position = UDim2.new(1, -40, 0.5, 0)
+				keyBtn.Size = UDim2.new(0, 74, 0, 24)
+				keyBtn.BackgroundColor3 = Theme.Background
+				keyBtn.TextColor3 = Theme.PrimaryBright
+				keyStroke.Color = Theme.Primary
+				fStroke.Color = Theme.Border
+			else
+				TweenService:Create(keyBtn, Anim.Fast, {
+					Position = UDim2.new(1, -40, 0.5, 0),
+					Size = UDim2.new(0, 74, 0, 24),
+					BackgroundColor3 = Theme.Background,
+					TextColor3 = Theme.PrimaryBright
+				}):Play()
+				TweenService:Create(keyStroke, Anim.Fast, { Color = Theme.Primary }):Play()
+				TweenService:Create(fStroke, Anim.Fast, { Color = Theme.Border }):Play()
+			end
+		else
+			keyBtn.Text = "SEM TECLA"
+			removeBtn.Visible = false
+			if instant then
+				keyBtn.Position = UDim2.new(1, -10, 0.5, 0)
+				keyBtn.Size = UDim2.new(0, 92, 0, 24)
+				keyBtn.BackgroundColor3 = Theme.Background
+				keyBtn.TextColor3 = Theme.TextMuted
+				keyStroke.Color = Theme.Border
+				fStroke.Color = Theme.Border
+			else
+				TweenService:Create(keyBtn, Anim.Fast, {
+					Position = UDim2.new(1, -10, 0.5, 0),
+					Size = UDim2.new(0, 92, 0, 24),
+					BackgroundColor3 = Theme.Background,
+					TextColor3 = Theme.TextMuted
+				}):Play()
+				TweenService:Create(keyStroke, Anim.Fast, { Color = Theme.Border }):Play()
+				TweenService:Create(fStroke, Anim.Fast, { Color = Theme.Border }):Play()
+			end
+		end
+	end
+
+	KeybindRefreshers[bindKey] = refreshVisual
+	refreshVisual(true)
+
+	keyBtn.Activated:Connect(function()
+		if isListeningKeybind and listeningKeyName == bindKey then
+			isListeningKeybind = false
+			listeningKeyName = nil
+		else
+			isListeningKeybind = true
+			listeningKeyName = bindKey
+		end
+		refreshVisual(false)
+		playSheen()
+	end)
+
+	removeBtn.Activated:Connect(function()
+		if isListeningKeybind and listeningKeyName == bindKey then
+			isListeningKeybind = false
+			listeningKeyName = nil
+		end
+		State.Keybinds[bindKey] = nil
+		refreshVisual(false)
+		playSheen()
+	end)
+
+	keyBtn.MouseEnter:Connect(function()
+		if not (isListeningKeybind and listeningKeyName == bindKey) then
+			TweenService:Create(keyBtn, Anim.Fast, { BackgroundColor3 = Theme.SurfaceHover }):Play()
+		end
+	end)
+	keyBtn.MouseLeave:Connect(function()
+		if not (isListeningKeybind and listeningKeyName == bindKey) then
+			TweenService:Create(keyBtn, Anim.Fast, { BackgroundColor3 = Theme.Background }):Play()
+		end
+	end)
+
+	removeBtn.MouseEnter:Connect(function()
+		TweenService:Create(removeBtn, Anim.Fast, { BackgroundColor3 = Theme.Danger, TextColor3 = Theme.Text }):Play()
+	end)
+	removeBtn.MouseLeave:Connect(function()
+		TweenService:Create(removeBtn, Anim.Fast, { BackgroundColor3 = Theme.DangerDark, TextColor3 = Theme.Danger }):Play()
+	end)
+end
+
+-- Listener Global de Teclado (PC) para Alterar e Acionar Keybind do Anchor Character
+table.insert(GlobalConnections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if not isAlive then return end
+	if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+
+	local keyCode = input.KeyCode
+	if keyCode == Enum.KeyCode.Unknown then return end
+
+	-- Modo de captura de nova tecla
+	if isListeningKeybind and listeningKeyName then
+		local targetBind = listeningKeyName
+		isListeningKeybind = false
+		listeningKeyName = nil
+
+		if keyCode ~= Enum.KeyCode.Escape then
+			State.Keybinds[targetBind] = keyCode
+		end
+
+		local refresher = KeybindRefreshers[targetBind]
+		if refresher then
+			refresher(false)
+		end
+		return
+	end
+
+	-- Ignora quando estiver digitando no chat ou em qualquer caixa de texto
+	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
+		return
+	end
+
+	-- Aciona Anchor Character se a keybind estiver definida
+	local anchorKey = State.Keybinds.AnchorCharacter
+	if anchorKey ~= nil and keyCode == anchorKey then
+		SetToggleState("AnchorCharacter", not State.Toggles.AnchorCharacter, false)
+	end
+end))
+
 -- ============================================================
--- [ ABA 1: MATUE MINI ]
+-- [ OPÇÕES DO MATUE MINI ]
 -- ============================================================
 CreateMiniToggle("Insta Prompt", "InstaPrompt", 1)
 CreateMiniToggle("Auto Interact", "AutoInteract", 2)
@@ -1751,1482 +1969,24 @@ CreateMiniInput("Prompt Range", "PromptRange", 3)
 CreateMiniToggle("Anti Ragdoll", "AntiRagdoll", 4)
 CreateMiniToggle("ESP Player", "ESP", 5)
 CreateMiniToggle("Anti-Lag (Massinha)", "AntiLag", 6)
+CreateMiniToggle("Anchor Character", "AnchorCharacter", 7)
+CreateMiniKeybind("Anchor Keybind (PC)", "AnchorCharacter", 8)
 
 table.insert(GlobalConnections, player.CharacterAdded:Connect(function()
 	task.delay(0.7, function()
+		if not isAlive then return end
 		if State.Toggles.AntiRagdoll then
 			startAntiRagdoll()
 		end
 		if State.Toggles.ESP then
 			LogicActions.ESP()
 		end
+		if State.Toggles.AnchorCharacter then
+			applyAnchorCharacter()
+		end
 	end)
 end))
 
--- ============================================================
--- [ ABA 2: MATUE SNIPER (LÓGICA COMPLETA + VISUAL ROXO) ]
--- ============================================================
-local function initMatueSniper(parentPage)
-	local core = SniperCore.new(SniperCFG)
-	local cfg = core.cfg
-	local alive = true
-	local conns = {}
-	local handle
-
-	local function track(c)
-		conns[#conns + 1] = c
-		return c
-	end
-
-	local function disconnect(c)
-		if c then
-			pcall(function()
-				c:Disconnect()
-			end)
-		end
-	end
-
-	local PlayerGui = player:WaitForChild("PlayerGui")
-	local uiStatus, uiCode, uiPickBox, uiPickBtn, uiPickBoxStroke, uiPickBtnStroke, uiN
-
-	local function inOurGui(inst)
-		return screenGui ~= nil and inst:IsDescendantOf(screenGui)
-	end
-
-	local function lowerHas(s, keys)
-		s = tostring(s):lower()
-		for _, k in ipairs(keys) do
-			if s:find(k, 1, true) then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function alivePlayerGui(inst)
-		return inst ~= nil and inst.Parent ~= nil and inst:IsDescendantOf(PlayerGui)
-	end
-
-	local function isVisible(gui)
-		local cur, reached = gui, false
-		while cur do
-			if cur:IsA("GuiObject") then
-				if not cur.Visible then
-					return false
-				end
-			elseif cur:IsA("LayerCollector") then
-				if not cur.Enabled then
-					return false
-				end
-				reached = true
-				break
-			else
-				break
-			end
-			cur = cur.Parent
-		end
-		if not reached then
-			return false
-		end
-		local s = gui.AbsoluteSize
-		return s.X > 0 and s.Y > 0
-	end
-
-	local function center(g)
-		return g.AbsolutePosition + g.AbsoluteSize / 2
-	end
-
-	local statusText, codeText = "", ""
-	local stats = { chatSeen = 0, chatSrc = 0, feedSeen = 0, feedSrc = 0, outside = 0 }
-	local diagNote, pathName = "", "?"
-	local lastIn = ""
-	local lockNote = ""
-	local uiProbe
-
-	local function refreshStatus()
-		if not uiStatus then return end
-		local probe = uiProbe and uiProbe() or ""
-		if lockNote ~= "" then
-			probe = probe .. " · fila " .. lockNote
-		end
-		if lastIn ~= "" then
-			probe = probe .. " · ult " .. lastIn
-		end
-		local chatPart = cfg.captureChat and string.format("chat %d/%d", stats.chatSrc, stats.chatSeen) or "chat off"
-		local text = string.format(
-			"%s\n%s · %s · feed %d/%d%s\n%s",
-			statusText, pathName, chatPart, stats.feedSrc, stats.feedSeen,
-			stats.outside > 0 and (" · fora " .. stats.outside) or "", probe
-		)
-		if diagNote ~= "" then
-			text = text .. "\n" .. diagNote
-		end
-		if uiStatus.Text ~= text then
-			uiStatus.Text = text
-		end
-	end
-
-	local function setStatus(s)
-		statusText = s
-		refreshStatus()
-	end
-
-	local function setCodeText(s)
-		s = s or ""
-		if s == codeText and uiCode and uiCode.Text ~= "" then
-			return
-		end
-		codeText = s
-		if uiCode then
-			uiCode.Text = "BUFFER: " .. ((s == "") and "-" or s)
-		end
-	end
-
-	local BOX_KEYS = { "code", "código", "codigo" }
-	local BTN_KEYS = { "redeem", "submit", "claim", "resgatar", "enviar" }
-	local pickedBox, pickedButton
-	local cachedBox, cachedButton, buttonFor
-	local buttonScanAt, lastBoxScan = 0, 0
-	local boxCands = setmetatable({}, { __mode = "k" })
-	local guardConn
-	local restoring, submitting = false, false
-	local lastSubmitted, lastSubmitAt = "", -math.huge
-
-	local function guardActive()
-		return cfg.autoRedeem and not cfg.manual and not submitting and core:isOpen(os.clock())
-	end
-
-	local function attachGuard(box)
-		disconnect(guardConn)
-		guardConn = nil
-		if not box then return end
-		guardConn = box:GetPropertyChangedSignal("Text"):Connect(function()
-			if restoring or not alive then return end
-			local want
-			if guardActive() then
-				want = core:getCode()
-			end
-			if want and box.Text ~= want then
-				restoring = true
-				pcall(function()
-					box.Text = want
-				end)
-				restoring = false
-			end
-		end)
-	end
-
-	local function setCachedBox(box)
-		if box == cachedBox then return end
-		cachedBox = box
-		cachedButton, buttonFor = nil, nil
-		attachGuard(box)
-	end
-
-	local function noteBox(tb)
-		if inOurGui(tb) then return end
-		local p = tb.Parent
-		if lowerHas(tb.PlaceholderText, BOX_KEYS) or lowerHas(tb.Name, BOX_KEYS) or (p ~= nil and lowerHas(p.Name, BOX_KEYS)) then
-			boxCands[tb] = true
-		end
-	end
-
-	local function scanBoxes()
-		lastBoxScan = os.clock()
-		for _, d in ipairs(PlayerGui:GetDescendants()) do
-			if d.ClassName == "TextBox" then
-				noteBox(d)
-			end
-		end
-	end
-
-	local function pickBestBox()
-		local best, bestVis = nil, false
-		if cachedBox and alivePlayerGui(cachedBox) then
-			best, bestVis = cachedBox, isVisible(cachedBox)
-			if bestVis then
-				return best
-			end
-		end
-		for tb in pairs(boxCands) do
-			if tb ~= best and alivePlayerGui(tb) and not inOurGui(tb) then
-				local vis = isVisible(tb)
-				if not best or (vis and not bestVis) then
-					best, bestVis = tb, vis
-					if vis then
-						break
-					end
-				end
-			end
-		end
-		return best
-	end
-
-	local function getBox()
-		if pickedBox then
-			if alivePlayerGui(pickedBox) then
-				setCachedBox(pickedBox)
-				return pickedBox
-			end
-			pickedBox = nil
-		end
-		local best = pickBestBox()
-		if not best and os.clock() - lastBoxScan > 2 then
-			scanBoxes()
-			best = pickBestBox()
-		end
-		setCachedBox(best)
-		return best
-	end
-
-	local function textInside(o, depth)
-		for _, ch in ipairs(o:GetChildren()) do
-			local cn = ch.ClassName
-			if (cn == "TextLabel" or cn == "TextButton") and lowerHas(ch.Text, BTN_KEYS) then
-				return true
-			end
-			if depth > 1 and textInside(ch, depth - 1) then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function findButton(box)
-		local best, bestVis, bestDist, bestLevel
-		local seen = {}
-		local anc, level = box.Parent, 1
-		while anc and level <= 5 do
-			for _, d in ipairs(anc:GetDescendants()) do
-				if not seen[d] and d:IsA("GuiButton") and not inOurGui(d) then
-					seen[d] = true
-					if
-						lowerHas(d.Name, BTN_KEYS)
-						or (d:IsA("TextButton") and lowerHas(d.Text, BTN_KEYS))
-						or textInside(d, 2)
-					then
-						local vis = isVisible(d)
-						local dist = (center(d) - center(box)).Magnitude
-						local better = false
-						if not best then
-							better = true
-						elseif vis ~= bestVis then
-							better = vis
-						elseif dist < bestDist - 0.5 then
-							better = true
-						elseif math.abs(dist - bestDist) <= 0.5 and level < bestLevel then
-							better = true
-						end
-						if better then
-							best, bestVis, bestDist, bestLevel = d, vis, dist, level
-						end
-					end
-				end
-			end
-			if anc:IsA("LayerCollector") then
-				break
-			end
-			anc = anc.Parent
-			level = level + 1
-		end
-		return best
-	end
-
-	local function getButton(box, force)
-		if pickedButton then
-			if alivePlayerGui(pickedButton) then
-				return pickedButton
-			end
-			pickedButton = nil
-		end
-		if cachedButton and buttonFor == box and alivePlayerGui(cachedButton) then
-			return cachedButton
-		end
-		if not force and buttonFor == box and not cachedButton and os.clock() - buttonScanAt < 2 then
-			return nil
-		end
-		buttonFor = box
-		buttonScanAt = os.clock()
-		cachedButton = findButton(box)
-		return cachedButton
-	end
-
-	uiProbe = function()
-		local box = getBox()
-		local btn = pickedButton or (box and getButton(box, false)) or nil
-		return string.format("caixa %s · botão %s", box and "ok" or "NAO", btn and "ok" or "NAO")
-	end
-
-	local function lowestCommonAncestor(a, b)
-		local cur = a.Parent
-		while cur do
-			if b:IsDescendantOf(cur) then
-				return cur
-			end
-			cur = cur.Parent
-		end
-		return nil
-	end
-
-	local function codeWindow()
-		local box = pickedBox or cachedBox
-		if not box or not alivePlayerGui(box) then
-			return nil
-		end
-		local btn = pickedButton or cachedButton
-		local root
-		if btn and alivePlayerGui(btn) then
-			root = lowestCommonAncestor(box, btn)
-		end
-		if not root or root:IsA("LayerCollector") then
-			root = box.Parent
-		end
-		return root
-	end
-
-	local function writeBox(code)
-		local box = getBox()
-		if not box then return false end
-		if box.Text ~= code then
-			pcall(function()
-				box.Text = code
-			end)
-		end
-		return true
-	end
-
-	local function snapshotWindow()
-		local snap = {}
-		local root = codeWindow()
-		if not root then return snap end
-		local n = 0
-		for _, d in ipairs(root:GetDescendants()) do
-			local cn = d.ClassName
-			if cn == "TextLabel" or cn == "TextButton" then
-				snap[d] = d.Text
-			end
-			n = n + 1
-			if n > 800 then break end
-		end
-		return snap
-	end
-
-	local COOLDOWN_WORDS = { "wait", "cooldown", "aguarde", "espere", "too fast" }
-	local INVALID_WORDS = {
-		"invalid", "inválido", "invalido", "not found", "não encontrado", "nao encontrado",
-		"incorrect", "expired", "expirado", "already", "já resgat", "ja resgat",
-	}
-	local OK_WORDS = { "success", "redeemed", "claimed", "reward", "resgatado", "sucesso", "received", "recompensa" }
-
-	local function classify(text)
-		local l = SniperCore.stripTags(text):lower()
-		for _, k in ipairs(COOLDOWN_WORDS) do
-			if l:find(k, 1, true) then return "COOLDOWN" end
-		end
-		for _, k in ipairs(INVALID_WORDS) do
-			if l:find(k, 1, true) then return "INVALID" end
-		end
-		for _, k in ipairs(OK_WORDS) do
-			if l:find(k, 1, true) then return "OK" end
-		end
-		return nil
-	end
-
-	local pendingSubmit = nil
-	local toastVerdict, toastText, toastAt = nil, "", -math.huge
-
-	local function onVerdict(verdict)
-		if verdict == "OK" and cfg.manual and cfg.manualEndOnOk and core:getCode() == lastSubmitted then
-			core:endRound()
-			setCodeText("")
-		end
-	end
-
-	local OBSERVE_STEP = 0.05
-	local function observe(snap, live, prefix, seconds, since)
-		local t0 = since or os.clock()
-		local deadline = os.clock() + seconds
-		local firstNew, verdict
-		local done = false
-		while alive and live() and os.clock() < deadline and not done do
-			task.wait(OBSERVE_STEP)
-			if toastAt >= t0 then
-				verdict, firstNew, done = toastVerdict, toastText, true
-				break
-			end
-			local root = codeWindow()
-			if root then
-				local n = 0
-				for _, d in ipairs(root:GetDescendants()) do
-					local cn = d.ClassName
-					if cn == "TextLabel" or cn == "TextButton" then
-						local tx = d.Text
-						if tx ~= "" and snap[d] ~= tx then
-							snap[d] = tx
-							local v = classify(tx)
-							if v then
-								firstNew, verdict = tx, v
-								done = true
-								break
-							else
-								firstNew = firstNew or tx
-							end
-						end
-					end
-					n = n + 1
-					if n > 800 then break end
-				end
-			end
-		end
-		if not alive or not live() then return end
-		if done then
-			onVerdict(verdict)
-		end
-		if not (core.locked or cfg.manual) then return end
-		local line = prefix .. " -> " .. (verdict or "?")
-		if firstNew then
-			local short = sniperTrim(SniperCore.stripTags(firstNew))
-			if #short > 40 then
-				short = short:sub(1, 40) .. "..."
-			end
-			line = line .. ": " .. short
-		end
-		setStatus(line)
-	end
-
-	local function clickButton(btn)
-		local signals = { "Activated", "MouseButton1Click" }
-		if type(getconnections) == "function" then
-			for _, name in ipairs(signals) do
-				local okS, sig = pcall(function() return btn[name] end)
-				if okS and sig ~= nil then
-					local okC, list = pcall(getconnections, sig)
-					if okC and type(list) == "table" then
-						local live = {}
-						for _, c in ipairs(list) do
-							local okE, en = pcall(function() return c.Enabled end)
-							if not okE or en ~= false then
-								live[#live + 1] = c
-							end
-						end
-						if #live > 0 then
-							for _, c in ipairs(live) do
-								pcall(function()
-									if c.Fire then
-										c:Fire()
-									elseif c.Function then
-										c.Function()
-									end
-								end)
-							end
-							return name
-						end
-					end
-				end
-			end
-		elseif type(firesignal) == "function" then
-			for _, name in ipairs(signals) do
-				if pcall(function() firesignal(btn[name]) end) then
-					return name
-				end
-			end
-		end
-		local okV, vim = pcall(function()
-			return game:GetService("VirtualInputManager")
-		end)
-		if okV and vim then
-			local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
-			local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
-			if not (sg and sg.IgnoreGuiInset) then
-				pos = pos + Vector2.new(0, GuiService:GetGuiInset().Y)
-			end
-			local ok = pcall(function()
-				vim:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
-				task.wait(0.03)
-				vim:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
-			end)
-			if ok then
-				return "VirtualInputManager"
-			end
-		end
-		return nil
-	end
-
-	local function fire(code)
-		local box = getBox()
-		if not box then return nil, "sem caixa" end
-		local btn = getButton(box, false)
-		pcall(function()
-			box.Text = code
-		end)
-		if cfg.submitDelay >= 0.016 then
-			task.wait(cfg.submitDelay)
-		end
-		if btn then
-			local prevCode, prevAt = lastSubmitted, lastSubmitAt
-			lastSubmitted, lastSubmitAt = code, os.clock()
-			if clickButton(btn) then
-				return "SUBMITTED " .. code
-			end
-			lastSubmitted, lastSubmitAt = prevCode, prevAt
-			return nil, "sem método de clique"
-		end
-		pcall(function() box:CaptureFocus() end)
-		pcall(function() box:ReleaseFocus(true) end)
-		return "sem botão — use PICK BTN"
-	end
-
-	local obsToken = 0
-	local function doSubmit(code)
-		if submitting then
-			pendingSubmit = code
-			return
-		end
-		submitting = true
-		obsToken = obsToken + 1
-		local token = obsToken
-		local since = os.clock()
-		local okS, snap = pcall(snapshotWindow)
-		if not okS then snap = {} end
-		local okF, prefix, why = pcall(fire, code)
-		submitting = false
-		if not okF then
-			setStatus("erro no submit: " .. tostring(prefix):sub(1, 70))
-			prefix = nil
-			why = nil
-		end
-		if not prefix then
-			if why then setStatus(why) end
-		else
-			setStatus(prefix)
-			task.spawn(observe, snap, function()
-				return token == obsToken
-			end, prefix, 3, since)
-		end
-		local nxt = pendingSubmit
-		if nxt then
-			pendingSubmit = nil
-			task.spawn(doSubmit, nxt)
-		end
-	end
-
-	local function apply(res, src)
-		local ev = res.event
-		if ev == "dup" or ev == "locked" or ev == "other" then
-			return
-		end
-		setCodeText(res.box)
-		if ev == "empty" then return end
-		local boxOk = true
-		if cfg.autoRedeem or cfg.manual then
-			boxOk = writeBox(res.box)
-		end
-		local base
-		if res.count > 0 then
-			base = string.format("%s %d/%s", src, res.count, res.n == math.huge and "inf" or tostring(res.n))
-			if res.censored then
-				base = base .. " · CENSURADO"
-			end
-		else
-			base = "CENSURADO"
-		end
-		if not boxOk then
-			base = base .. " · sem caixa"
-		end
-		setStatus(base)
-		if ev == "submit" and res.submit then
-			task.spawn(doSubmit, res.submit)
-		end
-	end
-
-	local function ingest(text, src)
-		if not alive or type(text) ~= "string" then return end
-		lastIn = src .. " " .. text:sub(1, 16)
-		local ok, res = pcall(core.feed, core, text, os.clock(), src)
-		if not ok then
-			setStatus("erro core: " .. tostring(res))
-			return
-		end
-		apply(res, src)
-	end
-
-	local playerIdx = {}
-	local function indexPlayer(p)
-		playerIdx[p.Name:lower()] = true
-		playerIdx[p.DisplayName:lower()] = true
-	end
-
-	local function sourceOk(plr)
-		if cfg.anySender then return true end
-		if not plr then return false end
-		if SniperCore.matchName(plr.Name, cfg.sources) then return true end
-		return cfg.matchDisplayName and (SniperCore.matchName(plr.DisplayName, cfg.sources)) or false
-	end
-
-	-- Captura de Chat (TextChatService ou Legacy Chatted)
-	do
-		local okVer, chatVer = pcall(function()
-			return TextChatService.ChatVersion
-		end)
-		local useTCS = okVer and chatVer == Enum.ChatVersion.TextChatService
-		pathName = useTCS and "TCS" or "Chatted"
-
-		if useTCS then
-			local seenIds, seenCount = {}, 0
-			local function onTcsMessage(msg)
-				if not alive or not cfg.captureChat then return end
-				local id = msg.MessageId
-				if id and id ~= "" then
-					if seenIds[id] then return end
-					seenIds[id] = true
-					seenCount = seenCount + 1
-					if seenCount > 400 then
-						seenIds, seenCount = {}, 0
-					end
-				end
-				stats.chatSeen = stats.chatSeen + 1
-				local ts = msg.TextSource
-				local accepted
-				if ts then
-					accepted = sourceOk(Players:GetPlayerByUserId(ts.UserId))
-				else
-					accepted = cfg.anySender
-				end
-				if accepted then
-					stats.chatSrc = stats.chatSrc + 1
-					ingest(msg.Text, "chat")
-				end
-				refreshStatus()
-			end
-
-			local okMsg, c = pcall(function()
-				return TextChatService.MessageReceived:Connect(onTcsMessage)
-			end)
-			if okMsg and c then track(c) end
-
-			pcall(function()
-				local folder = TextChatService:FindFirstChild("TextChannels")
-				if not folder then return end
-				local function hookChannel(ch)
-					if ch:IsA("TextChannel") then
-						local ok, conn = pcall(function()
-							return ch.MessageReceived:Connect(onTcsMessage)
-						end)
-						if ok and conn then track(conn) end
-					end
-				end
-				for _, ch in ipairs(folder:GetChildren()) do
-					hookChannel(ch)
-				end
-				track(folder.ChildAdded:Connect(hookChannel))
-			end)
-		else
-			local function hookChat(plr)
-				track(plr.Chatted:Connect(function(message)
-					if not alive or not cfg.captureChat then return end
-					stats.chatSeen = stats.chatSeen + 1
-					if sourceOk(plr) then
-						stats.chatSrc = stats.chatSrc + 1
-						ingest(message, "chat")
-					end
-					refreshStatus()
-				end))
-			end
-			for _, p in ipairs(Players:GetPlayers()) do
-				hookChat(p)
-			end
-			track(Players.PlayerAdded:Connect(hookChat))
-		end
-
-		for _, p in ipairs(Players:GetPlayers()) do
-			indexPlayer(p)
-		end
-		track(Players.PlayerAdded:Connect(indexPlayer))
-	end
-
-	-- Captura de Banner / Feed em PlayerGui
-	local LBL = setmetatable({}, { __mode = "k" })
-	local nameLabels = setmetatable({}, { __mode = "k" })
-	local hookLabel
-
-	do
-		local GAME_RESPONSES = {
-			"wait before", "already", "redeemed", "expired", "invalid", "inválido", "not found", "não encontrado", "incorrect",
-		}
-		local HOT_LIMIT = 10
-
-		local function isSourceName(s)
-			if cfg.anySender then
-				return playerIdx[SniperCore.normalizeName(s):lower()] == true
-			end
-			return (SniperCore.matchName(s, cfg.sources))
-		end
-
-		local function splitPrefix(plain)
-			if cfg.anySender then
-				local name, rest = plain:match("^%s*@?([^:]-)%s*:%s*(.*)$")
-				if name and name ~= "" and playerIdx[name:lower()] then
-					return rest, true
-				end
-				return plain, false
-			end
-			return SniperCore.stripSender(plain, cfg.sources)
-		end
-
-		local function countTexts(root, limit)
-			local n = 0
-			local function walk(o, depth)
-				if depth > 6 then return end
-				for _, ch in ipairs(o:GetChildren()) do
-					local cn = ch.ClassName
-					if (cn == "TextLabel" or cn == "TextButton") and ch.Text:find("%S") then
-						n = n + 1
-					end
-					if n > limit then return end
-					walk(ch, depth + 1)
-					if n > limit then return end
-				end
-			end
-			walk(root, 0)
-			return n
-		end
-
-		local function rowOf(label)
-			local best, cur = label, label
-			for _ = 1, 4 do
-				local p = cur.Parent
-				if not p or not p:IsA("GuiObject") then break end
-				if countTexts(p, 3) > 3 then break end
-				best, cur = p, p
-			end
-			return best
-		end
-
-		local function soloRow(label)
-			local best, cur = label, label
-			for _ = 1, 4 do
-				local p = cur.Parent
-				if not p or not p:IsA("GuiObject") then break end
-				if countTexts(p, 1) > 1 then break end
-				best, cur = p, p
-			end
-			return best
-		end
-
-		local function inspectRow(label, rec)
-			local now = os.clock()
-			local row = rec.row
-			if not row or now - (rec.rowT or 0) > 2 or not alivePlayerGui(row) then
-				row = rowOf(label)
-				rec.row, rec.rowT = row, now
-			end
-			local named, avatar, other = false, false, false
-			for nl in pairs(nameLabels) do
-				if nl ~= label and nl:IsDescendantOf(row) then
-					if isSourceName(sniperTrim(SniperCore.stripTags(nl.Text))) then
-						named = true
-						break
-					end
-					nameLabels[nl] = nil
-				end
-			end
-			local function visit(o)
-				local cn = o.ClassName
-				if (cn == "ImageLabel" or cn == "ImageButton") and o.Image ~= "" then
-					avatar = true
-				end
-				if isSourceName(o.Name) then
-					named = true
-				elseif playerIdx[o.Name:lower()] then
-					other = true
-				end
-				if o ~= label and (cn == "TextLabel" or cn == "TextButton") then
-					local t = sniperTrim(SniperCore.stripTags(o.Text))
-					if t ~= "" and #t <= 24 and not isSourceName(t) and playerIdx[t:lower()] then
-						other = true
-					end
-				end
-			end
-			local solo = soloRow(label)
-			visit(solo)
-			local n = 0
-			for _, d in ipairs(solo:GetDescendants()) do
-				visit(d)
-				n = n + 1
-				if n > 60 then break end
-			end
-			return named, avatar, other
-		end
-
-		local function inBannerZone(label)
-			local zones = cfg.bannerRows
-			if type(zones) ~= "table" or #zones == 0 then
-				return true
-			end
-			local p = label.Parent
-			local depth = 0
-			while p and depth < 40 do
-				local n = string.lower(p.Name)
-				for _, z in ipairs(zones) do
-					if n == string.lower(z) then
-						return true
-					end
-				end
-				p = p.Parent
-				depth = depth + 1
-			end
-			return false
-		end
-
-		local function isBannerWord(plain, maxWords, learned)
-			local n = 0
-			for token in plain:gmatch("%S+") do
-				n = n + 1
-				if n > maxWords then return false end
-				if cfg.bannerLettersOnly then
-					local okTok
-					if learned then
-						okTok = token:match("^[%w'%-]+$") ~= nil
-					else
-						okTok = token:match("^[%a'%-]+$") ~= nil
-							or (cfg.manual and type(cfg.bannerRows) == "table" and #cfg.bannerRows > 0 and token:match("^%d+$") ~= nil)
-					end
-					if not okTok then return false end
-				elseif not token:find("%w") then
-					return false
-				end
-			end
-			return n > 0
-		end
-
-		local lockedRows = setmetatable({}, { __mode = "k" })
-		local rowBursts = setmetatable({}, { __mode = "k" })
-
-		local function rowKey(label)
-			local solo = soloRow(label)
-			return solo.Parent, solo.Name
-		end
-
-		local function isLockedRow(parent, name)
-			return parent ~= nil and lockedRows[parent] ~= nil and lockedRows[parent][name] == true
-		end
-
-		local function lockRow(parent, name)
-			if not parent then return end
-			lockedRows[parent] = lockedRows[parent] or {}
-			lockedRows[parent][name] = true
-			lockNote = tostring(parent.Name) .. "/" .. tostring(name)
-		end
-
-		local function noteBurst(parent, name, text, now)
-			if not parent then return nil end
-			local byName = rowBursts[parent]
-			if not byName then
-				byName = {}
-				rowBursts[parent] = byName
-			end
-			local list = byName[name]
-			if not list then
-				list = {}
-				byName[name] = list
-			end
-			while #list > 0 and now - list[1].t > 10 do
-				table.remove(list, 1)
-			end
-			local seen = false
-			for _, e in ipairs(list) do
-				if e.text == text then seen = true end
-			end
-			if not seen then
-				list[#list + 1] = { text = text, t = now }
-			end
-			if #list >= cfg.bannerBurst then
-				local out = {}
-				for _, e in ipairs(list) do
-					out[#out + 1] = e.text
-				end
-				byName[name] = nil
-				return out
-			end
-			return nil
-		end
-
-		local function evaluate(label, rec, raw)
-			if #raw > 600 then
-				nameLabels[label] = nil
-				return
-			end
-			local plain = sniperTrim(SniperCore.stripTags(raw))
-			if plain == "" or #plain > 200 then
-				nameLabels[label] = nil
-				return
-			end
-			if inOurGui(label) then return end
-			local win = codeWindow()
-			if win and label:IsDescendantOf(win) then
-				nameLabels[label] = nil
-				return
-			end
-			if isSourceName(plain) then
-				nameLabels[label] = true
-				return
-			end
-			nameLabels[label] = nil
-			if lowerHas(plain, GAME_RESPONSES) then
-				if os.clock() - lastSubmitAt <= 3.5 then
-					local v = classify(plain)
-					if v then
-						toastVerdict, toastText, toastAt = v, plain, os.clock()
-						onVerdict(v)
-					end
-				end
-				return
-			end
-			local rest, had = splitPrefix(plain)
-			if had then
-				if rest ~= "" then
-					stats.feedSeen, stats.feedSrc, diagNote = stats.feedSeen + 1, stats.feedSrc + 1, ""
-					ingest(rest, "feed")
-				end
-				return
-			end
-			local named, avatar, other = inspectRow(label, rec)
-			if not (named or (avatar and #plain <= 60)) then return end
-			if not named and not inBannerZone(label) then
-				stats.outside = stats.outside + 1
-				return
-			end
-			local function accept(text)
-				stats.feedSeen = stats.feedSeen + 1
-				if named or cfg.anySender or (cfg.banner and not other) then
-					stats.feedSrc, diagNote = stats.feedSrc + 1, ""
-					ingest(text, "feed")
-				elseif other then
-					diagNote = "feed de outro jogador: " .. text:sub(1, 24)
-					refreshStatus()
-				else
-					diagNote = "feed sem nome: " .. text:sub(1, 24) .. " (CFG.banner = false)"
-					refreshStatus()
-				end
-			end
-			local parent, rname = rowKey(label)
-			local locked = isLockedRow(parent, rname)
-			if not isBannerWord(plain, locked and cfg.bannerLockedWords or cfg.bannerMaxWords, locked) then
-				return
-			end
-			if locked then
-				accept(plain)
-				return
-			end
-			local now = os.clock()
-			local young = rec.born ~= nil and (now - rec.born) <= cfg.bannerGrace
-			if young or rec.fromEmpty == true then
-				lockRow(parent, rname)
-				accept(plain)
-				return
-			end
-			local replay = noteBurst(parent, rname, plain, now)
-			if replay then
-				lockRow(parent, rname)
-				for _, text in ipairs(replay) do
-					accept(text)
-				end
-				return
-			end
-			diagNote = "feed fixo ignorado: " .. plain:sub(1, 24)
-			refreshStatus()
-		end
-
-		local function unhook(label)
-			local rec = LBL[label]
-			if rec then
-				disconnect(rec.conn)
-				disconnect(rec.dconn)
-				LBL[label] = nil
-			end
-			nameLabels[label] = nil
-		end
-
-		local function onLabelText(label, rec)
-			if not alive then return end
-			local now = os.clock()
-			if now - rec.wStart > 1 then
-				rec.wStart, rec.n = now, 0
-			end
-			rec.n = rec.n + 1
-			if rec.n > HOT_LIMIT then
-				disconnect(rec.conn)
-				rec.conn = nil
-				nameLabels[label] = nil
-				return
-			end
-			local text = label.Text
-			if text == rec.t then return end
-			rec.fromEmpty = (rec.t == "")
-			rec.t = text
-			evaluate(label, rec, text)
-		end
-
-		hookLabel = function(label, fresh)
-			if LBL[label] or inOurGui(label) then return end
-			local rec = { t = label.Text, wStart = os.clock(), n = 0, born = fresh and os.clock() or nil }
-			LBL[label] = rec
-			rec.conn = label:GetPropertyChangedSignal("Text"):Connect(function()
-				onLabelText(label, rec)
-			end)
-			rec.dconn = label.Destroying:Connect(function()
-				unhook(label)
-			end)
-			if rec.t ~= "" and #rec.t <= 200 and isSourceName(sniperTrim(SniperCore.stripTags(rec.t))) then
-				nameLabels[label] = true
-			end
-			if fresh and rec.t ~= "" then
-				local text0 = rec.t
-				task.defer(function()
-					if alive and LBL[label] == rec and rec.t == text0 then
-						evaluate(label, rec, text0)
-					end
-				end)
-			end
-		end
-	end
-
-	-- Sistema de seleção manual (PICK BOX / PICK BUTTON)
-	local picking = nil
-
-	local function refreshPick()
-		if uiPickBox then
-			local active = (picking == "box")
-			uiPickBox.Text = active and "CLICK BOX" or "PICK BOX"
-			uiPickBox.BackgroundColor3 = active and Theme.PrimaryDark or Theme.Surface
-			uiPickBox.TextColor3 = active and Theme.Text or Theme.Text
-			if uiPickBoxStroke then
-				uiPickBoxStroke.Color = active and Theme.Primary or Theme.Border
-			end
-		end
-		if uiPickBtn then
-			local active = (picking == "button")
-			uiPickBtn.Text = active and "CLICK BTN" or "PICK BTN"
-			uiPickBtn.BackgroundColor3 = active and Theme.PrimaryDark or Theme.Surface
-			uiPickBtn.TextColor3 = active and Theme.Text or Theme.Text
-			if uiPickBtnStroke then
-				uiPickBtnStroke.Color = active and Theme.Primary or Theme.Border
-			end
-		end
-	end
-
-	local function startPick(kind)
-		if picking == kind then
-			picking = nil
-			setStatus("pick cancelado")
-		else
-			picking = kind
-			setStatus(kind == "box" and "clique na caixa de código" or "clique no botão de resgatar")
-		end
-		refreshPick()
-	end
-
-	local function pointerPos(input)
-		if input.UserInputType == Enum.UserInputType.Touch then
-			return Vector2.new(input.Position.X, input.Position.Y)
-		end
-		return UserInputService:GetMouseLocation() - GuiService:GetGuiInset()
-	end
-
-	local function hitTest(p, kind)
-		local inset = GuiService:GetGuiInset()
-		local camera = Workspace.CurrentCamera
-		local vp = camera and camera.ViewportSize or Vector2.new(1920, 1080)
-		local best, bestArea, loose, looseArea
-		for _, d in ipairs(PlayerGui:GetDescendants()) do
-			if d:IsA("GuiObject") and (kind ~= "box" or d:IsA("TextBox")) and not inOurGui(d) then
-				local sg = d:FindFirstAncestorWhichIsA("ScreenGui")
-				if sg then
-					local px, py = p.X, p.Y
-					if sg.IgnoreGuiInset then
-						px, py = px + inset.X, py + inset.Y
-					end
-					local ap, as = d.AbsolutePosition, d.AbsoluteSize
-					if as.X > 0 and as.Y > 0 and px >= ap.X and px <= ap.X + as.X and py >= ap.Y and py <= ap.Y + as.Y and isVisible(d) then
-						local area = as.X * as.Y
-						if kind == "box" or d:IsA("GuiButton") then
-							if not best or area < bestArea then
-								best, bestArea = d, area
-							end
-						elseif area < vp.X * vp.Y * 0.4 then
-							if not loose or area < looseArea then
-								loose, looseArea = d, area
-							end
-						end
-					end
-				end
-			end
-		end
-		return best or loose
-	end
-
-	local function applyPick(kind, input)
-		local p = pointerPos(input)
-		local hit = hitTest(p, kind)
-		if not hit and input.UserInputType == Enum.UserInputType.Touch then
-			hit = hitTest(p - GuiService:GetGuiInset(), kind)
-		end
-		if not hit then
-			setStatus("nada sob o ponteiro")
-			return
-		end
-		if kind == "box" then
-			pickedBox = hit
-			setCachedBox(hit)
-			setStatus("caixa: " .. hit.Name)
-		else
-			pickedButton = hit
-			setStatus("botão: " .. hit.Name)
-		end
-	end
-
-	local function overPanel(input)
-		if not mainFrame or not mainFrame.Visible then return false end
-		local p = pointerPos(input)
-		if screenGui and screenGui.IgnoreGuiInset then
-			p = p + GuiService:GetGuiInset()
-		end
-		local ap, as = mainFrame.AbsolutePosition, mainFrame.AbsoluteSize
-		return p.X >= ap.X and p.X <= ap.X + as.X and p.Y >= ap.Y and p.Y <= ap.Y + as.Y
-	end
-
-	local function doClear()
-		core:reset()
-		obsToken = obsToken + 1
-		pendingSubmit = nil
-		local box = getBox()
-		if box and box.Parent then
-			pcall(function()
-				box.Text = ""
-			end)
-		end
-		setCodeText("")
-		setStatus("limpo")
-	end
-
-	local function shutdown()
-		if not alive then return end
-		alive = false
-		obsToken = obsToken + 1
-		for _, c in ipairs(conns) do
-			disconnect(c)
-		end
-		conns = {}
-		disconnect(guardConn)
-		guardConn = nil
-		for _, rec in pairs(LBL) do
-			disconnect(rec.conn)
-			disconnect(rec.dconn)
-		end
-		LBL = setmetatable({}, { __mode = "k" })
-		nameLabels = setmetatable({}, { __mode = "k" })
-		if ENV.CODE_SNIPER == handle then
-			ENV.CODE_SNIPER = nil
-		end
-	end
-
-	-- ========================================================
-	-- [ INTERFACE DA ABA MATUE SNIPER (TEMA ROXO PREMIUM) ]
-	-- ========================================================
-	local armToggles = {}
-	local manualToggle
-
-	-- 1. Toggle: Auto Redeem
-	local autoRedeemToggle = CreateStyledToggle(parentPage, "Auto Redeem", cfg.autoRedeem, 1, function(v)
-		cfg.autoRedeem = v
-		if v and core:isOpen(os.clock()) then
-			writeBox(core:getCode())
-		end
-	end)
-	armToggles[#armToggles + 1] = autoRedeemToggle
-
-	-- 2. Toggle: Auto Submit
-	local autoSubmitToggle = CreateStyledToggle(parentPage, "Auto Submit", cfg.autoSubmit, 2, function(v)
-		core:setAutoSubmit(v)
-	end)
-	armToggles[#armToggles + 1] = autoSubmitToggle
-
-	-- 3. Stepper: Submit After (- | N/INF | +)
-	local saFrame = Instance.new("Frame", parentPage)
-	saFrame.Size = UDim2.new(1, -24, 0, 44)
-	saFrame.BackgroundColor3 = Theme.Surface
-	saFrame.BorderSizePixel = 0
-	saFrame.LayoutOrder = 3
-	Instance.new("UICorner", saFrame).CornerRadius = UDim.new(0, 8)
-	local saStroke = Instance.new("UIStroke", saFrame)
-	saStroke.Color = Theme.Border
-	saStroke.Thickness = 1
-
-	local saTitle = Instance.new("TextLabel", saFrame)
-	saTitle.Size = UDim2.new(0.55, 0, 1, 0)
-	saTitle.Position = UDim2.new(0, 14, 0, 0)
-	saTitle.BackgroundTransparency = 1
-	saTitle.Font = Enum.Font.GothamMedium
-	saTitle.TextSize = 13
-	saTitle.TextColor3 = Theme.Text
-	saTitle.Text = "Submit After"
-	saTitle.TextXAlignment = Enum.TextXAlignment.Left
-
-	local function createStepBtn(symbol, rightOffset)
-		local b = Instance.new("TextButton", saFrame)
-		b.Size = UDim2.new(0, 24, 0, 24)
-		b.AnchorPoint = Vector2.new(1, 0.5)
-		b.Position = UDim2.new(1, rightOffset, 0.5, 0)
-		b.BackgroundColor3 = Theme.Background
-		b.Text = symbol
-		b.TextColor3 = Theme.Text
-		b.Font = Enum.Font.GothamBold
-		b.TextSize = 14
-		b.AutoButtonColor = false
-		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-		local st = Instance.new("UIStroke", b)
-		st.Color = Theme.Border
-		hoverEffect(b, Theme.SurfaceHover, Theme.Background)
-		return b
-	end
-
-	local minusBtn = createStepBtn("-", -72)
-	local plusBtn = createStepBtn("+", -12)
-
-	uiN = Instance.new("TextLabel", saFrame)
-	uiN.Size = UDim2.new(0, 34, 0, 24)
-	uiN.AnchorPoint = Vector2.new(1, 0.5)
-	uiN.Position = UDim2.new(1, -37, 0.5, 0)
-	uiN.BackgroundTransparency = 1
-	uiN.Font = Enum.Font.GothamBlack
-	uiN.TextSize = 13
-	uiN.TextColor3 = Theme.Primary
-	uiN.Text = ""
-
-	local function syncN()
-		local inf = cfg.submitAfter == math.huge
-		uiN.Text = inf and "INF" or tostring(cfg.submitAfter)
-		uiN.TextSize = inf and 11 or 13
-		if manualToggle then
-			manualToggle.show(cfg.manual)
-		end
-	end
-	syncN()
-
-	local function changeN(delta)
-		local cur = cfg.submitAfter
-		local target
-		if cur == math.huge then
-			target = delta > 0 and math.huge or 5
-		elseif cur + delta > 5 then
-			target = math.huge
-		else
-			target = cur + delta
-		end
-		core:setSubmitAfter(target)
-		syncN()
-		setCodeText(core:getCode())
-		if cfg.submitAfter == math.huge then
-			setStatus("SUBMIT AFTER = INF (manual: 1 submit por word)")
-		else
-			setStatus("N = " .. cfg.submitAfter .. " (rodada limpa)")
-		end
-	end
-
-	track(minusBtn.Activated:Connect(function() changeN(-1) end))
-	track(plusBtn.Activated:Connect(function() changeN(1) end))
-
-	-- 4. Toggle: Manual Mode
-	manualToggle = CreateStyledToggle(parentPage, "Manual Mode", cfg.manual, 4, function(v)
-		core:setManual(v)
-		syncN()
-		setCodeText(core:getCode())
-		setStatus(v and "MANUAL: submit after INF, 1 submit por word" or ("modo normal, N = " .. cfg.submitAfter))
-	end)
-	armToggles[#armToggles + 1] = manualToggle
-
-	-- 5. Botões de Ação (PICK BOX | PICK BTN | CLEAR [Q])
-	local actRow = Instance.new("Frame", parentPage)
-	actRow.Size = UDim2.new(1, -24, 0, 34)
-	actRow.BackgroundTransparency = 1
-	actRow.LayoutOrder = 5
-
-	local actLayout = Instance.new("UIListLayout", actRow)
-	actLayout.FillDirection = Enum.FillDirection.Horizontal
-	actLayout.Padding = UDim.new(0, 6)
-	actLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-	local function createActionBtn(text, isDanger, order)
-		local baseBg = isDanger and Theme.DangerDark or Theme.Surface
-		local hoverBg = isDanger and Theme.Danger or Theme.SurfaceHover
-		local strokeCol = isDanger and Theme.Danger or Theme.Border
-
-		local b = Instance.new("TextButton", actRow)
-		b.Size = UDim2.new(1 / 3, -4, 1, 0)
-		b.BackgroundColor3 = baseBg
-		b.Text = text
-		b.TextColor3 = Theme.Text
-		b.Font = Enum.Font.GothamBold
-		b.TextSize = 10
-		b.AutoButtonColor = false
-		b.LayoutOrder = order
-		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
-
-		local st = Instance.new("UIStroke", b)
-		st.Color = strokeCol
-		st.Thickness = 1
-
-		b.MouseEnter:Connect(function()
-			if not ((b == uiPickBox and picking == "box") or (b == uiPickBtn and picking == "button")) then
-				TweenService:Create(b, Anim.Fast, {BackgroundColor3 = hoverBg}):Play()
-			end
-		end)
-		b.MouseLeave:Connect(function()
-			if not ((b == uiPickBox and picking == "box") or (b == uiPickBtn and picking == "button")) then
-				TweenService:Create(b, Anim.Fast, {BackgroundColor3 = baseBg}):Play()
-			end
-		end)
-
-		return b, st
-	end
-
-	uiPickBox, uiPickBoxStroke = createActionBtn("PICK BOX", false, 1)
-	uiPickBtn, uiPickBtnStroke = createActionBtn("PICK BTN", false, 2)
-	local clearBtn = createActionBtn("CLEAR [" .. cfg.keyClear .. "]", true, 3)
-
-	track(uiPickBox.Activated:Connect(function() startPick("box") end))
-	track(uiPickBtn.Activated:Connect(function() startPick("button") end))
-	track(clearBtn.Activated:Connect(doClear))
-
-	-- 6. Card do Buffer
-	local bufferCard = Instance.new("Frame", parentPage)
-	bufferCard.Size = UDim2.new(1, -24, 0, 34)
-	bufferCard.BackgroundColor3 = Theme.Surface
-	bufferCard.BorderSizePixel = 0
-	bufferCard.LayoutOrder = 6
-	Instance.new("UICorner", bufferCard).CornerRadius = UDim.new(0, 8)
-	local bufStroke = Instance.new("UIStroke", bufferCard)
-	bufStroke.Color = Theme.Primary
-	bufStroke.Thickness = 1
-
-	uiCode = Instance.new("TextLabel", bufferCard)
-	uiCode.Size = UDim2.new(1, -16, 1, 0)
-	uiCode.Position = UDim2.new(0, 8, 0, 0)
-	uiCode.BackgroundTransparency = 1
-	uiCode.Font = Enum.Font.Code
-	uiCode.TextSize = 12
-	uiCode.TextColor3 = Theme.Primary
-	uiCode.TextXAlignment = Enum.TextXAlignment.Left
-	uiCode.TextTruncate = Enum.TextTruncate.AtEnd
-	uiCode.Text = "BUFFER: -"
-
-	-- 7. Console de Status
-	local statusCard = Instance.new("Frame", parentPage)
-	statusCard.Size = UDim2.new(1, -24, 0, 84)
-	statusCard.BackgroundColor3 = Color3.fromRGB(11, 7, 16)
-	statusCard.BorderSizePixel = 0
-	statusCard.LayoutOrder = 7
-	Instance.new("UICorner", statusCard).CornerRadius = UDim.new(0, 8)
-	local stStroke = Instance.new("UIStroke", statusCard)
-	stStroke.Color = Theme.Border
-	stStroke.Thickness = 1
-
-	uiStatus = Instance.new("TextLabel", statusCard)
-	uiStatus.Size = UDim2.new(1, -12, 1, -10)
-	uiStatus.Position = UDim2.new(0, 6, 0, 5)
-	uiStatus.BackgroundTransparency = 1
-	uiStatus.Font = Enum.Font.Code
-	uiStatus.TextSize = 10
-	uiStatus.TextColor3 = Theme.TextMuted
-	uiStatus.TextXAlignment = Enum.TextXAlignment.Left
-	uiStatus.TextYAlignment = Enum.TextYAlignment.Top
-	uiStatus.TextWrapped = true
-	uiStatus.Text = ""
-
-	-- Inicialização de Status e Atalhos (E / Q)
-	setStatus(
-		"IDLE · "
-		.. (cfg.anySender and "qualquer remetente" or ("banner " .. table.concat(cfg.sources, ", ")))
-		.. (cfg.captureChat and " + chat" or "")
-		.. " · " .. cfg.keyArm .. " arma · " .. cfg.keyClear .. " limpa"
-	)
-	setCodeText("")
-	refreshPick()
-
-	local function armAll()
-		local allOn = true
-		for _, t in ipairs(armToggles) do
-			if not t.get() then
-				allOn = false
-			end
-		end
-		for _, t in ipairs(armToggles) do
-			t.set(not allOn)
-		end
-		setStatus(allOn and "DESARMADO" or "ARMADO: auto redeem + manual + auto submit")
-	end
-
-	local function keyOf(name)
-		local ok, k = pcall(function() return Enum.KeyCode[name] end)
-		return ok and k or nil
-	end
-
-	local keyArm, keyClear = keyOf(cfg.keyArm), keyOf(cfg.keyClear)
-
-	track(UserInputService.InputBegan:Connect(function(input)
-		if not alive then return end
-		local ut = input.UserInputType
-		if picking and (ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch) then
-			if overPanel(input) then return end
-			local kind = picking
-			picking = nil
-			refreshPick()
-			applyPick(kind, input)
-			return
-		end
-		if ut == Enum.UserInputType.Keyboard and UserInputService:GetFocusedTextBox() == nil then
-			if keyClear ~= nil and input.KeyCode == keyClear then
-				doClear()
-			elseif keyArm ~= nil and input.KeyCode == keyArm then
-				armAll()
-			end
-		end
-	end))
-
-	track(PlayerGui.DescendantAdded:Connect(function(inst)
-		if not alive then return end
-		local cn = inst.ClassName
-		if cn == "TextLabel" then
-			hookLabel(inst, true)
-		elseif cn == "TextBox" then
-			noteBox(inst)
-		end
-	end))
-
-	task.spawn(function()
-		local list = PlayerGui:GetDescendants()
-		for i, d in ipairs(list) do
-			if not alive then return end
-			local cn = d.ClassName
-			if cn == "TextLabel" then
-				hookLabel(d, false)
-			elseif cn == "TextBox" then
-				noteBox(d)
-			end
-			if i % 250 == 0 then
-				task.wait()
-			end
-		end
-	end)
-
-	handle = { shutdown = shutdown }
-	ENV.CODE_SNIPER = handle
-	return shutdown
-end
-
-local okSniper, resSniper = pcall(initMatueSniper, sniperPage)
-if okSniper then
-	sniperShutdown = resSniper
-else
-	warn("[MatueSniper] ERRO ao iniciar: " .. tostring(resSniper))
-end
+-- Animação dinâmica de entrada ao abrir o hub
+updateActiveCountUI()
+TweenService:Create(mainScale, Anim.Bounce, { Scale = 1 }):Play()
